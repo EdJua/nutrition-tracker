@@ -1,0 +1,54 @@
+// Мини-заглушка supabase-js для проверки интерфейса без сервера (tools/test-ui.mjs).
+const DB = JSON.parse(localStorage.getItem("mockdb") || "null") || { foods: [], profiles: [], entries: [], measurements: [], activities: [], seq: 1 };
+const save = () => localStorage.setItem("mockdb", JSON.stringify(DB));
+const UID = "u1";
+
+class Q {
+  constructor(t) { this.t = t; this.f = []; this.op = "select"; this.ord = null; this.lim = null; this.rng = null; this.single = false; }
+  select() { return this; }
+  eq(c, v) { this.f.push((r) => String(r[c]) === String(v)); return this; }
+  gte(c, v) { this.f.push((r) => r[c] >= v); return this; }
+  lte(c, v) { this.f.push((r) => r[c] <= v); return this; }
+  not(c) { this.f.push((r) => r[c] != null); return this; }
+  order(c, o = {}) { this.ord = [c, o.ascending !== false]; return this; }
+  limit(n) { this.lim = n; return this; }
+  range(a, b) { this.rng = [a, b]; return this; }
+  maybeSingle() { this.single = true; return this; }
+  insert(rows) { this.op = "insert"; this.rows = [].concat(rows); return this; }
+  update(v) { this.op = "update"; this.val = v; return this; }
+  delete() { this.op = "delete"; return this; }
+  upsert(row, o = {}) { this.op = "upsert"; this.rows = [].concat(row); this.conf = (o.onConflict || "id").split(","); return this; }
+  then(res, rej) { try { res(this.run()); } catch (e) { rej(e); } }
+  run() {
+    const T = DB[this.t];
+    const own = (r) => this.t === "foods" || this.t === "profiles" || r.user_id === UID;
+    if (this.op === "insert") { for (const r of this.rows) T.push({ id: DB.seq++, user_id: UID, created_at: new Date().toISOString(), ...r }); save(); return { data: null, error: null }; }
+    if (this.op === "upsert") {
+      for (const r of this.rows) {
+        const x = { user_id: UID, ...r };
+        const i = T.findIndex((o) => this.conf.every((c) => String(o[c]) === String(x[c])));
+        if (i >= 0) T[i] = { ...T[i], ...x }; else T.push({ id: x.id ?? DB.seq++, ...x });
+      }
+      save(); return { data: null, error: null };
+    }
+    let rows = T.filter((r) => own(r) && this.f.every((f) => f(r)));
+    if (this.op === "update") { rows.forEach((r) => Object.assign(r, this.val)); save(); return { data: null, error: null }; }
+    if (this.op === "delete") { DB[this.t] = T.filter((r) => !rows.includes(r)); save(); return { data: null, error: null }; }
+    if (this.ord) { const [c, asc] = this.ord; rows = [...rows].sort((a, b) => (a[c] > b[c] ? 1 : a[c] < b[c] ? -1 : 0) * (asc ? 1 : -1)); }
+    if (this.rng) rows = rows.slice(this.rng[0], this.rng[1] + 1);
+    if (this.lim) rows = rows.slice(0, this.lim);
+    rows = JSON.parse(JSON.stringify(rows));
+    return { data: this.single ? rows[0] || null : rows, error: null };
+  }
+}
+export function createClient() {
+  return {
+    from: (t) => new Q(t),
+    auth: {
+      getSession: async () => ({ data: { session: localStorage.getItem("mockauth") ? { user: { id: UID } } : null } }),
+      signInWithPassword: async () => { localStorage.setItem("mockauth", "1"); return { error: null }; },
+      signOut: async () => localStorage.removeItem("mockauth"),
+    },
+  };
+}
+export function seed(foods) { if (!DB.foods.length) { DB.foods = foods.map((f, i) => ({ id: 1000 + i, ...f })); save(); } }
