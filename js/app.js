@@ -42,8 +42,12 @@ function config() {
 async function boot() {
   const { url, key } = config();
   if (!url || !key) return renderSetup();
-  S.sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
+  S.sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+  // Ссылка из письма «сброс пароля»: показать форму нового пароля
+  if (/type=recovery/.test(location.hash + location.search)) S.recovery = true;
+  S.sb.auth.onAuthStateChange((ev) => { if (ev === "PASSWORD_RECOVERY") { S.recovery = true; renderNewPassword(); } });
   const { data } = await S.sb.auth.getSession();
+  if (S.recovery && data.session) return renderNewPassword();
   if (!data.session) return renderLogin();
   S.user = data.session.user;
   await loadBase();
@@ -72,10 +76,32 @@ function renderLogin() {
     <label class="f">Email<input id="e" type="email" autocomplete="username"></label>
     <label class="f">Пароль<input id="p" type="password" autocomplete="current-password"></label>
     <button class="primary wide" id="go">Войти</button>
+    <button class="link" id="forgot" style="margin-top:8px">Забыли пароль?</button>
     <p class="muted small">Аккаунты создаются в Supabase: Authentication → Users → Add user.</p></div>`;
+  $("#forgot").onclick = async () => {
+    const email = $("#e").value.trim();
+    if (!email) return toast("Сначала впишите email");
+    const { error } = await S.sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    toast(error ? "Не получилось: " + error.message : "Письмо со ссылкой отправлено");
+  };
   $("#go").onclick = async () => {
     const { error } = await S.sb.auth.signInWithPassword({ email: $("#e").value.trim(), password: $("#p").value });
     if (error) return toast("Не получилось войти: " + error.message);
+    boot();
+  };
+}
+
+function renderNewPassword() {
+  $("#tabs").hidden = true;
+  app.innerHTML = `<div class="card"><h1>Новый пароль</h1>
+    <label class="f">Пароль, не короче 6 символов<input id="np" type="password" autocomplete="new-password"></label>
+    <button class="primary wide" id="go">Сохранить</button></div>`;
+  $("#go").onclick = async () => {
+    const { error } = await S.sb.auth.updateUser({ password: $("#np").value });
+    if (error) return toast("Не получилось: " + error.message);
+    S.recovery = false;
+    history.replaceState(null, "", location.pathname);
+    toast("Пароль сохранён");
     boot();
   };
 }

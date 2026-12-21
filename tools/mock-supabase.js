@@ -48,6 +48,9 @@ export function createClient() {
       getSession: async () => ({ data: { session: localStorage.getItem("mockauth") ? { user: { id: UID } } : null } }),
       signInWithPassword: async () => { localStorage.setItem("mockauth", "1"); return { error: null }; },
       signOut: async () => localStorage.removeItem("mockauth"),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      resetPasswordForEmail: async () => ({ error: null }),
+      updateUser: async () => ({ error: null }),
     },
   };
 }
