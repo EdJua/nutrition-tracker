@@ -60,7 +60,7 @@ label.f > input, label.f > select, label.f > textarea { margin-top: 4px; font-si
 .chip { display: inline-flex; align-items: center; flex: none; padding: 0 12px; min-height: 36px; border-radius: 999px; background: var(--chip); font-size: 15px; white-space: nowrap; }
 .chip.on { background: var(--accent); color: #fff; }
 .preview { margin: 8px 0; }
-.pv { display: grid; grid-template-columns: 1fr 92px 44px; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.pv { display: grid; grid-template-columns: 1fr 104px 40px; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
 .pv:first-child { border-top: 0; }
 .pv input { padding: 8px; text-align: right; }
 .pv .nm { min-width: 0; }
