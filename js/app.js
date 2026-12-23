@@ -728,14 +728,38 @@ async function renderBody() {
 
 // ---------- База и профиль ----------
 let baseQuery = "";
+const baseUI = { open: new Set(["recipe"]), select: false, picked: new Set() };
+function foodRow(f) {
+  const on = baseUI.picked.has(f.id);
+  return `<div class="food" data-id="${f.id}">${baseUI.select ? `<input type="checkbox" ${on ? "checked" : ""} aria-label="Выбрать ${esc(f.name)}" style="width:22px;height:22px;flex:none">` : ""}
+    <div class="nm">${esc(f.name)}${f.kind === "recipe" ? '<span class="tag">рецепт</span>' : ""}
+    <div class="meta">${r0(f.kcal)} ккал · Б ${r1(f.protein)} · Ж ${r1(f.fat)} · У ${r1(f.carbs)} · Кл ${r1(f.fiber)} на 100 г</div></div></div>`;
+}
 function renderBase() {
-  const list = baseQuery ? N.searchFoods(S.index, baseQuery, 40).map((h) => h.food) : [...S.foods].sort((a, b) => (b.kind === "recipe") - (a.kind === "recipe") || a.name.localeCompare(b.name, "ru"));
+  const byName = (a, b) => a.name.localeCompare(b.name, "ru");
+  let listHTML;
+  if (baseQuery) {
+    const hits = N.searchFoods(S.index, baseQuery, 60).map((h) => h.food);
+    listHTML = hits.length ? hits.map(foodRow).join("") : `<p class="muted">Ничего не нашлось.</p>`;
+  } else {
+    // все продукты по группам; домашние блюда первыми
+    const groups = [["recipe", "Мои блюда и рецепты", S.foods.filter((f) => f.kind === "recipe")]];
+    for (const [k, l] of N.CATEGORIES) groups.push([k, l, S.foods.filter((f) => f.kind !== "recipe" && f.category === k)]);
+    const known = new Set(N.CATEGORIES.map(([k]) => k));
+    groups.push(["none", "Без группы", S.foods.filter((f) => f.kind !== "recipe" && !known.has(f.category))]);
+    listHTML = groups.filter(([, , items]) => items.length).map(([k, l, items]) => `<details data-g="${k}" ${baseUI.open.has(k) ? "open" : ""}>
+      <summary class="row between" style="padding:10px 0;cursor:pointer;font-weight:600"><span>${l}</span><span class="muted small">${items.length}</span></summary>
+      ${items.sort(byName).map(foodRow).join("")}</details>`).join("");
+  }
+  const n = baseUI.picked.size;
   app.innerHTML = `<h1 style="margin-bottom:10px">База</h1>
     <section class="card">
       <div class="row" style="margin-bottom:8px"><input id="sq" type="search" placeholder="Поиск: ${S.foods.length} продуктов и рецептов" value="${esc(baseQuery)}"></div>
-      <div class="row" style="margin-bottom:6px"><button class="grow" id="nf">+ Продукт</button><button class="grow" id="nr">+ Рецепт</button></div>
-      <div id="fl">${list.slice(0, 80).map((f) => `<div class="food" data-id="${f.id}"><div class="nm">${esc(f.name)}${f.kind === "recipe" ? '<span class="tag">рецепт</span>' : ""}
-        <div class="meta">${r0(f.kcal)} ккал · Б ${r1(f.protein)} · Ж ${r1(f.fat)} · У ${r1(f.carbs)} · Кл ${r1(f.fiber)} на 100 г</div></div></div>`).join("")}</div>
+      <div class="row" style="margin-bottom:6px">${baseUI.select
+        ? `<button class="grow" id="bcancel">Готово</button><button class="grow bad" id="bdel" ${n ? "" : "disabled"}>Удалить${n ? " (" + n + ")" : ""}</button>`
+        : `<button class="grow" id="nf">+ Продукт</button><button class="grow" id="nr">+ Рецепт</button><button id="bsel">Выбрать</button>`}</div>
+      ${baseUI.select ? `<p class="small muted" style="margin:4px 0">Отметьте продукты, которые хотите убрать из общей базы. Записи в дневниках останутся.</p>` : ""}
+      <div id="fl">${listHTML}</div>
     </section>
     <section class="card"><h2>Мои параметры и нормы</h2>
       <p class="small muted" style="margin-top:-4px">${esc(S.profile.name || "")}: ${S.targets.kcal} ккал, Б ${S.targets.protein}, Ж ${S.targets.fat}, У ${S.targets.carbs}, клетчатка ${S.targets.fiber} г</p>
@@ -744,10 +768,33 @@ function renderBase() {
       <p class="small">Скрипт для приложения Scriptable лежит в репозитории, файл <code>scriptable/nutrition-widget.js</code>. Инструкция в README.</p>
       <button class="wide" id="out">Выйти из аккаунта</button></section>`;
   const sq = $("#sq");
-  sq.oninput = () => { baseQuery = sq.value; const pos = sq.selectionStart; renderBase(); const n = $("#sq"); n.focus(); n.setSelectionRange(pos, pos); };
-  $("#nf").onclick = () => editFood();
-  $("#nr").onclick = () => editRecipe();
-  $$(".food").forEach((el) => (el.onclick = () => editFood(S.foods.find((f) => String(f.id) === el.dataset.id))));
+  sq.oninput = () => { baseQuery = sq.value; const pos = sq.selectionStart; renderBase(); const el = $("#sq"); el.focus(); el.setSelectionRange(pos, pos); };
+  $$("#fl details").forEach((d) => (d.ontoggle = () => (d.open ? baseUI.open.add(d.dataset.g) : baseUI.open.delete(d.dataset.g))));
+  if (baseUI.select) {
+    $("#bcancel").onclick = () => { baseUI.select = false; baseUI.picked.clear(); renderBase(); };
+    $("#bdel").onclick = async () => {
+      const ids = [...baseUI.picked];
+      const names = S.foods.filter((f) => baseUI.picked.has(f.id)).map((f) => f.name);
+      if (!ids.length || !confirm(`Удалить из общей базы (${ids.length}): ${names.slice(0, 8).join(", ")}${names.length > 8 ? "…" : ""}?\nОни пропадут и у второго человека.`)) return;
+      await q(S.sb.from("foods").delete().in("id", ids));
+      baseUI.select = false; baseUI.picked.clear();
+      toast(`Удалено: ${ids.length}`);
+      await refreshFoods();
+    };
+    $$(".food").forEach((el) => (el.onclick = (ev) => {
+      const id = S.foods.find((f) => String(f.id) === el.dataset.id)?.id;
+      baseUI.picked.has(id) ? baseUI.picked.delete(id) : baseUI.picked.add(id);
+      el.querySelector("input").checked = baseUI.picked.has(id);
+      const b = $("#bdel"), k = baseUI.picked.size;
+      b.disabled = !k; b.textContent = "Удалить" + (k ? ` (${k})` : "");
+      if (ev.target.tagName === "INPUT") ev.stopPropagation();
+    }));
+  } else {
+    $("#nf").onclick = () => editFood();
+    $("#nr").onclick = () => editRecipe();
+    $("#bsel").onclick = () => { baseUI.select = true; renderBase(); };
+    $$(".food").forEach((el) => (el.onclick = () => editFood(S.foods.find((f) => String(f.id) === el.dataset.id))));
+  }
   $("#pe").onclick = () => renderProfile(false);
   $("#out").onclick = async () => { await S.sb.auth.signOut(); location.reload(); };
 }

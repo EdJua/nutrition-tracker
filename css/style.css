@@ -126,3 +126,11 @@ dialog form { padding: 16px; }
 .mini .bar .sub { font-size: 11px; }
 .mini .bar .sub b { color: var(--ink); font-weight: 600; }
 svg.chart text.lbl { paint-order: stroke; stroke: var(--card); stroke-width: 4px; fill: var(--ink); }
+#fl details { border-top: 1px solid var(--line); }
+#fl details:first-child { border-top: 0; }
+button.bad { color: var(--bad); }
+button:disabled { opacity: .45; }
+#fl summary { list-style: none; }
+#fl summary::-webkit-details-marker { display: none; }
+#fl summary > span:first-child::before { content: "▸ "; color: var(--muted); }
+#fl details[open] > summary > span:first-child::before { content: "▾ "; }

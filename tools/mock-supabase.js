@@ -8,6 +8,7 @@ class Q {
   select() { return this; }
   eq(c, v) { this.f.push((r) => String(r[c]) === String(v)); return this; }
   gte(c, v) { this.f.push((r) => r[c] >= v); return this; }
+  in(c, vs) { this.f.push((r) => vs.map(String).includes(String(r[c]))); return this; }
   lte(c, v) { this.f.push((r) => r[c] <= v); return this; }
   not(c) { this.f.push((r) => r[c] != null); return this; }
   order(c, o = {}) { this.ord = [c, o.ascending !== false]; return this; }
