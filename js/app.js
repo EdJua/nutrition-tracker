@@ -295,7 +295,21 @@ function nutrientInfo(key, tot, burned) {
     <p class="small muted" style="margin:2px 0 10px">${dayLabel(S.day)}${key === "kcal" && burned ? `, с учётом активности +${r0(burned)}` : ""}</p>
     ${rows ? `<h3>Откуда</h3>${rows}` : `<p class="muted">За этот день ещё ничего не дало ${lbl === "калории" ? "калорий" : "этот показатель"}.</p>`}
     <h3>Комментарии</h3>${notes.map((t) => `<p class="note">${esc(t)}</p>`).join("")}
-    <div class="row"><span class="grow"></span><button value="cancel" formnovalidate>Закрыть</button></div>`, () => {});
+    <p class="small muted center" style="margin:10px 0 0">Нажмите в любом месте, чтобы закрыть</p>`, () => {});
+  // окно только для чтения: закрывается по тапу где угодно, но не по прокрутке пальцем
+  const dlg = $("#modal");
+  let x0 = 0, y0 = 0;
+  const down = (e) => { x0 = e.clientX; y0 = e.clientY; };
+  const up = (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) < 10) softClose(dlg); };
+  dlg.addEventListener("pointerdown", down);
+  dlg.addEventListener("pointerup", up);
+  dlg.addEventListener("close", () => { dlg.removeEventListener("pointerdown", down); dlg.removeEventListener("pointerup", up); }, { once: true });
+}
+function softClose(dlg) {
+  if (!dlg.open || dlg.classList.contains("closing")) return;
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  dlg.classList.add("closing");
+  setTimeout(() => { dlg.classList.remove("closing"); dlg.close(); }, still ? 0 : 160);
 }
 
 async function renderToday() {
@@ -583,7 +597,10 @@ function modal(html, onSubmit, init) {
       window.scrollTo(0, y);
     }, { once: true });
   }
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) {
+    dlg.showModal();
+    dlg.addEventListener("close", () => document.activeElement?.blur?.(), { once: true });
+  }
   dlg.scrollTop = 0;
 }
 

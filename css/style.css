@@ -219,3 +219,13 @@ label.chip.chk:has(input:checked) { background: var(--accent); color: #fff; }
 .src .sbar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
 .src .sbar div { height: 100%; border-radius: 2px; }
 .note { margin: 6px 0; font-size: 15px; line-height: 1.4; }
+#tbars .bar:focus { outline: none; }
+#tbars .bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+@keyframes dlgIn { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes dlgOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+dialog[open] { animation: dlgIn .2s ease-out; }
+dialog[open]::backdrop { animation: fadeIn .2s ease-out; }
+dialog.closing { animation: dlgOut .16s ease-in forwards; }
+dialog.closing::backdrop { opacity: 0; transition: opacity .16s; }
+@media (prefers-reduced-motion: reduce) { dialog[open], dialog[open]::backdrop, dialog.closing { animation: none; } }
