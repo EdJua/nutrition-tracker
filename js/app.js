@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1712";
+import * as N from "./nutrition.js?v=2026-12-23.1714";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1712";
+const APP_VERSION = "2026-12-23.1714";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -901,8 +901,9 @@ function showUpdateBar() {
   if ($("#upd")) return;
   const bar = document.createElement("div");
   bar.id = "upd";
-  bar.innerHTML = `<span class="grow">Вышло обновление приложения</span><button class="primary" id="updGo">Обновить</button>`;
-  document.body.appendChild(bar);
+  bar.innerHTML = `<span class="grow">Вышло обновление</span><button id="updGo">Обновить</button>`;
+  app.before(bar); // в самом верху, над заголовком
+  window.scrollTo(0, 0);
   $("#updGo").onclick = async () => {
     if ($("#modal").open && !confirm("Открытая форма не сохранена и закроется. Обновить?")) return;
     $("#updGo").disabled = true; $("#updGo").textContent = "Обновляю…";
