@@ -229,3 +229,9 @@ dialog[open]::backdrop { animation: fadeIn .2s ease-out; }
 dialog.closing { animation: dlgOut .16s ease-in forwards; }
 dialog.closing::backdrop { opacity: 0; transition: opacity .16s; }
 @media (prefers-reduced-motion: reduce) { dialog[open], dialog[open]::backdrop, dialog.closing { animation: none; } }
+/* окна: без рамки фокуса, которую ставит showModal() */
+dialog, dialog:focus, dialog *:focus:not(:focus-visible) { outline: none; }
+dialog.info, dialog.info * { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+@keyframes ddIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.frow .dd.dd-in { animation: ddIn .16s ease-out; }
+details > summary { -webkit-tap-highlight-color: transparent; }

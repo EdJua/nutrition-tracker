@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.203601";
+import * as N from "./nutrition.js?v=2026-12-23.204436";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.203601";
+const APP_VERSION = "2026-12-23.204436";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -10,6 +10,30 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const r1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
 const r0 = (v) => Math.round(Number(v) || 0);
 const app = $("#app");
+
+// ---------- Плавные раскрытия ----------
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function animateHeight(el, change, done) {
+  const a = el.offsetHeight;
+  change();
+  const b = el.offsetHeight;
+  if (still() || a === b || !el.animate) { done?.(); return; }
+  el.style.overflow = "hidden";
+  el.animate({ height: [a + "px", b + "px"] }, { duration: 220, easing: "ease-out" }).onfinish = () => { el.style.overflow = ""; done?.(); };
+}
+function smoothDetails(d) {
+  const sum = d.querySelector("summary");
+  if (!sum) return;
+  sum.onclick = (e) => {
+    e.preventDefault();
+    if (d.dataset.anim) return;
+    d.dataset.anim = "1";
+    const end = () => delete d.dataset.anim;
+    if (!d.open) return animateHeight(d, () => (d.open = true), end);
+    // сворачиваем: анимируем до высоты заголовка, потом закрываем
+    animateHeight(d, () => (d.open = false), () => end());
+  };
+}
 
 const S = {
   sb: null, user: null, profile: null, targets: null, weight: null,
@@ -301,9 +325,12 @@ function nutrientInfo(key, tot, burned) {
   let x0 = 0, y0 = 0;
   const down = (e) => { x0 = e.clientX; y0 = e.clientY; };
   const up = (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) < 10) softClose(dlg); };
+  const tap = (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) < 10) softClose(dlg); };
+  dlg.classList.add("info");
   dlg.addEventListener("pointerdown", down);
   dlg.addEventListener("pointerup", up);
-  dlg.addEventListener("close", () => { dlg.removeEventListener("pointerdown", down); dlg.removeEventListener("pointerup", up); }, { once: true });
+  dlg.addEventListener("click", tap);
+  dlg.addEventListener("close", () => { dlg.classList.remove("info"); dlg.removeEventListener("pointerdown", down); dlg.removeEventListener("pointerup", up); dlg.removeEventListener("click", tap); }, { once: true });
 }
 function softClose(dlg) {
   if (!dlg.open || dlg.classList.contains("closing")) return;
@@ -362,7 +389,7 @@ async function renderToday() {
   $("#newfood").onclick = () => editFood({}, { onSaved: (name) => addToDraft(name) });
   $("#compose").onclick = () => composeDish();
   $("#cam").onclick = () => photoToDraft();
-  $$("details.meal").forEach((d) => (d.ontoggle = () => (d.open ? S.openMeals.add(d.dataset.m) : S.openMeals.delete(d.dataset.m))));
+  $$("details.meal").forEach((d) => { smoothDetails(d); d.ontoggle = () => (d.open ? S.openMeals.add(d.dataset.m) : S.openMeals.delete(d.dataset.m)); });
   $$("[data-del]").forEach((b) => (b.onclick = async (ev) => {
     ev.stopPropagation();
     const e = S.entries.find((x) => String(x.id) === b.dataset.del);
@@ -479,7 +506,9 @@ function refreshRow(r) {
   const fg = $(".fg", el);
   if (document.activeElement !== fg) fg.value = r.grams ?? "";
   $(".fk", el).textContent = r.food ? r0(rowKcal(r)) : "";
-  $(".fm", el).innerHTML = matchHTML(r);
+  const fm = $(".fm", el), had = !!$(".dd", fm);
+  fm.innerHTML = matchHTML(r);
+  if (!had && $(".dd", fm) && !still()) $(".dd", fm).classList.add("dd-in");
   bindMatch(el, r);
   updateSaveBtn();
 }
@@ -734,7 +763,7 @@ function composeDish(opts = {}) {
         (open ? `<div style="flex-basis:100%;height:0;border-top:1px solid var(--line);margin:4px 0"></div>` + rest.map(chip).join("") : "") +
         (rest.length ? `<button type="button" class="chip" id="cmore">${open ? "свернуть" : `ещё ${rest.length}…`}</button>` : "");
       $$("#csug [data-id]").forEach((el) => (el.onclick = () => add(S.foods.find((f) => String(f.id) === el.dataset.id))));
-      const toggle = () => { st.showAll = !st.showAll; drawSug(sug); };
+      const toggle = () => { st.showAll = !st.showAll; animateHeight(box, () => drawSug(sug)); };
       if ($("#cmore")) $("#cmore").onclick = toggle;
       $("#ctoggle").onclick = rest.length ? toggle : null;
       $("#ctoggle").setAttribute("aria-expanded", open ? "true" : "false");
@@ -1220,7 +1249,7 @@ function renderBase() {
       <p class="small muted" style="text-align:center;margin:10px 0 0">Версия ${APP_VERSION}</p></section>`;
   const sq = $("#sq");
   sq.oninput = () => { baseQuery = sq.value; const pos = sq.selectionStart; renderBase(); const el = $("#sq"); el.focus(); el.setSelectionRange(pos, pos); };
-  $$("#fl details").forEach((d) => (d.ontoggle = () => (d.open ? baseUI.open.add(d.dataset.g) : baseUI.open.delete(d.dataset.g))));
+  $$("#fl details").forEach((d) => { smoothDetails(d); d.ontoggle = () => (d.open ? baseUI.open.add(d.dataset.g) : baseUI.open.delete(d.dataset.g)); });
   if (baseUI.select) {
     $("#bcancel").onclick = () => { baseUI.select = false; baseUI.picked.clear(); renderBase(); };
     $("#bdel").onclick = async () => {
