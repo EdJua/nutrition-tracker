@@ -183,7 +183,9 @@ export const ACTIVITY = [
 ];
 
 export function computeTargets(p, weight) {
-  const w = Number(weight) || 70, h = Number(p.height_cm) || 170;
+  const h = Number(p.height_cm) || 170;
+  // вес неизвестен: берём вес при ИМТ 22 для этого роста
+  const w = Number(weight) || Math.round(22 * (h / 100) ** 2);
   const age = p.birth_year ? new Date().getFullYear() - p.birth_year : 35;
   const bmr = 10 * w + 6.25 * h - 5 * age + (p.sex === "f" ? -161 : 5);
   const tdee = bmr * (Number(p.activity) || 1.375);
@@ -197,7 +199,8 @@ export function computeTargets(p, weight) {
   const fat = Math.round((kcal * 0.3) / 9);
   const carbs = Math.max(50, Math.round((kcal - protein * 4 - fat * 9) / 4));
   const t = { kcal, protein, fat, carbs, fiber: Math.max(25, Math.round((kcal / 1000) * 14)), satfat: Math.round((kcal * 0.1) / 9), chol: 300, bmr: Math.round(bmr), tdee: Math.round(tdee) };
-  for (const [k, v] of Object.entries(p.overrides || {})) if (Number(v) > 0) t[k] = Number(v);
+  for (const [k, v] of Object.entries(p.overrides || {})) if (NKEYS.includes(k) && Number(v) > 0) t[k] = Number(v);
+  t.weightEstimated = !Number(weight);
   return t;
 }
 
@@ -313,3 +316,19 @@ export const addDays = (iso, n) => {
   d.setDate(d.getDate() + n);
   return isoDay(d);
 };
+
+// «Собрать блюдо»: без общей массы берём веса как есть (у кого веса нет — обычная порция).
+// С общей массой указанные веса — это пропорции, остальным достаётся средняя доля, всё масштабируется до общей массы.
+export function composeDish(items, total) {
+  const list = items.filter((i) => i.food);
+  const t = Number(total) || 0;
+  if (!t) return list.map((i) => ({ ...i, grams: Math.round(i.grams) }));
+  const given = list.filter((i) => i.explicit).map((i) => i.grams);
+  const avg = given.length ? given.reduce((a, b) => a + b, 0) / given.length : 100;
+  const w = list.map((i) => (i.explicit ? i.grams : avg));
+  const sum = w.reduce((a, b) => a + b, 0) || 1;
+  const out = list.map((i, k) => ({ ...i, grams: Math.round((w[k] / sum) * t) }));
+  // поправка округления, чтобы сумма совпала с общей массой
+  if (out.length) { const big = out.reduce((m, x) => (x.grams > m.grams ? x : m)); big.grams += t - out.reduce((a, x) => a + x.grams, 0); }
+  return out;
+}

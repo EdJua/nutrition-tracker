@@ -4,7 +4,7 @@ const save = () => localStorage.setItem("mockdb", JSON.stringify(DB));
 const UID = "u1";
 
 class Q {
-  constructor(t) { this.t = t; this.f = []; this.op = "select"; this.ord = null; this.lim = null; this.rng = null; this.single = false; }
+  constructor(t) { this.t = t; this.f = []; this.op = "select"; this.ord = null; this.lim = null; this.rng = null; this.one = false; }
   select() { return this; }
   eq(c, v) { this.f.push((r) => String(r[c]) === String(v)); return this; }
   gte(c, v) { this.f.push((r) => r[c] >= v); return this; }
@@ -13,7 +13,8 @@ class Q {
   order(c, o = {}) { this.ord = [c, o.ascending !== false]; return this; }
   limit(n) { this.lim = n; return this; }
   range(a, b) { this.rng = [a, b]; return this; }
-  maybeSingle() { this.single = true; return this; }
+  maybeSingle() { this.one = true; return this; }
+  single() { this.one = true; return this; }
   insert(rows) { this.op = "insert"; this.rows = [].concat(rows); return this; }
   update(v) { this.op = "update"; this.val = v; return this; }
   delete() { this.op = "delete"; return this; }
@@ -22,14 +23,15 @@ class Q {
   run() {
     const T = DB[this.t];
     const own = (r) => this.t === "foods" || this.t === "profiles" || r.user_id === UID;
-    if (this.op === "insert") { for (const r of this.rows) T.push({ id: DB.seq++, user_id: UID, created_at: new Date().toISOString(), ...r }); save(); return { data: null, error: null }; }
+    if (this.op === "insert") { const out = []; for (const r of this.rows) { const x = { id: DB.seq++, user_id: UID, created_at: new Date().toISOString(), ...r }; T.push(x); out.push(x); } save(); return { data: this.one ? out[0] : out, error: null }; }
     if (this.op === "upsert") {
       for (const r of this.rows) {
         const x = { user_id: UID, ...r };
         const i = T.findIndex((o) => this.conf.every((c) => String(o[c]) === String(x[c])));
         if (i >= 0) T[i] = { ...T[i], ...x }; else T.push({ id: x.id ?? DB.seq++, ...x });
+        this.last = T[i >= 0 ? i : T.length - 1];
       }
-      save(); return { data: null, error: null };
+      save(); return { data: this.one ? this.last : null, error: null };
     }
     let rows = T.filter((r) => own(r) && this.f.every((f) => f(r)));
     if (this.op === "update") { rows.forEach((r) => Object.assign(r, this.val)); save(); return { data: null, error: null }; }
@@ -38,12 +40,13 @@ class Q {
     if (this.rng) rows = rows.slice(this.rng[0], this.rng[1] + 1);
     if (this.lim) rows = rows.slice(0, this.lim);
     rows = JSON.parse(JSON.stringify(rows));
-    return { data: this.single ? rows[0] || null : rows, error: null };
+    return { data: this.one ? rows[0] || null : rows, error: null };
   }
 }
 export function createClient() {
   return {
     from: (t) => new Q(t),
+    functions: { invoke: async () => ({ data: { found: true, name: "Йогурт тест", basis: "portion", portion_g: 150, kcal: 120, protein: 9, fat: 3, carbs: 14, fiber: null, satfat: 2, chol: null, note: "Холестерин не указан" }, error: null }) },
     auth: {
       getSession: async () => ({ data: { session: localStorage.getItem("mockauth") ? { user: { id: UID } } : null } }),
       signInWithPassword: async () => { localStorage.setItem("mockauth", "1"); return { error: null }; },

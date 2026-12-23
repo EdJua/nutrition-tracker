@@ -217,7 +217,7 @@ async function renderToday() {
       <div class="chips" id="meals">${N.MEALS.map((m) => `<button class="chip ${m === S.meal ? "on" : ""}" data-m="${m}">${m}</button>`).join("")}</div>
       <textarea id="txt" rows="2" placeholder="гречка 150, курица 120, огурец, 2 яйца" autocomplete="off" autocapitalize="off">${esc(S.draft)}</textarea>
       <div class="preview" id="pv"></div>
-      <button class="primary wide" id="save" disabled>Записать</button>
+      <div class="row"><button class="primary grow" id="save" disabled style="min-height:44px">Записать</button><button id="compose" style="min-height:44px">Собрать блюдо</button></div>
       ${S.freq.length ? `<h3>Часто едите</h3><div class="chips" id="freq">${S.freq.map((f, i) => `<button class="chip" data-i="${i}">${esc(f.name)} ${f.grams}</button>`).join("")}</div>` : ""}
     </section>
     ${sugg.length ? `<section class="card"><h2>Чем добрать норму</h2>${sugg.map((s) => `<div class="ent"><span class="nm">${esc(s.food.name)} <span class="g">${s.grams} г</span></span><span class="small muted">${r0(s.n.kcal)} ккал · Б ${r0(s.n.protein)} · Кл ${r1(s.n.fiber)}</span></div>`).join("")}</section>` : ""}
@@ -240,6 +240,7 @@ async function renderToday() {
     S.draft = txt.value; reparse();
   }));
   $("#save").onclick = saveDraft;
+  $("#compose").onclick = () => composeDish();
   $$("[data-del]").forEach((b) => (b.onclick = async (ev) => { ev.stopPropagation(); await q(S.sb.from("entries").delete().eq("id", b.dataset.del)); renderToday(); }));
   $$("[data-adel]").forEach((b) => (b.onclick = async () => { await q(S.sb.from("activities").delete().eq("id", b.dataset.adel)); renderToday(); }));
   $$(".ent[data-id]").forEach((el) => (el.onclick = () => editEntry(S.entries.find((e) => String(e.id) === el.dataset.id))));
@@ -334,15 +335,77 @@ function editEntry(e) {
   });
 }
 
+// ---------- Собрать блюдо ----------
+function composeDish() {
+  modal(`<h2>Собрать блюдо</h2>
+    <label class="f">Название<input name="name" value="Салат" required></label>
+    <label class="f">Ингредиенты, по одному в строке<textarea name="ing" rows="5" placeholder="огурец 150\nпомидор 200\nперец\nмасло оливковое 10"></textarea></label>
+    <div class="seg" id="cmode"><button type="button" data-m="each" class="on">Вес каждого</button><button type="button" data-m="total">Общая масса</button></div>
+    <label class="f" id="totalWrap" hidden>Общая масса блюда, г<input name="total" type="number" inputmode="decimal" placeholder="например 600"></label>
+    <p class="small muted" id="cmodeHint">Без веса берётся обычная порция продукта.</p>
+    <div id="cpv" class="small"></div>
+    <label class="f">Я съел, г<input name="eat" type="number" inputmode="decimal" placeholder="всё блюдо"></label>
+    <label class="row small" style="margin:0 0 12px"><input type="checkbox" name="keep" style="width:auto"> Сохранить в базу, чтобы потом писать просто по названию</label>
+    <div class="row"><button value="cancel" formnovalidate>Отмена</button><span class="grow"></span><button class="primary" value="ok">Записать</button></div>`,
+  async (btn, form) => {
+    const r = calc(form);
+    if (!r.items.length || r.miss.length) { toast(r.miss.length ? "Не все ингредиенты найдены" : "Добавьте ингредиенты"); return false; }
+    const eat = Number(form.eat.value) || r.total;
+    const name = form.name.value.trim() || "Блюдо";
+    let foodId = null;
+    if (form.keep.checked) {
+      const row = { name, kind: "recipe", aliases: [], ingredients: r.items.map((i) => ({ food_id: i.food.id, name: i.food.name, grams: i.grams })),
+        cooked_g: r.total, portion_g: eat, ...r.per100 };
+      const saved = await q(S.sb.from("foods").upsert(row, { onConflict: "name" }).select("id").single());
+      foodId = saved.id;
+      refreshFoods().catch(() => {});
+    }
+    const n = {};
+    for (const k of N.NKEYS) n[k] = Math.round(r.per100[k] * eat) / 100;
+    await q(S.sb.from("entries").insert({ day: S.day, meal: S.meal, food_id: foodId, name, grams: eat, ...n }));
+    toast(`Записано: ${name}, ${r0(eat)} г`);
+    S.freq = [];
+    renderToday();
+  },
+  (form) => {
+    let mode = "each";
+    const upd = () => {
+      const r = calc(form, mode);
+      $("#cpv").innerHTML = r.items.map((i) => `<div>✓ ${esc(i.food.name)} — <b>${i.grams} г</b>${mode === "total" && !i.explicit ? " <span class=muted>(поровну)</span>" : ""}</div>`).join("") +
+        r.miss.map((m) => `<div class="bad">✗ не найдено: ${esc(m.raw)}</div>`).join("") +
+        (r.items.length ? `<p class="muted">Всего ${r0(r.total)} г · на 100 г: <b>${r0(r.per100.kcal)} ккал</b>, Б ${r.per100.protein}, Ж ${r.per100.fat}, У ${r.per100.carbs}, Кл ${r.per100.fiber}</p>` : "");
+    };
+    form.ing.oninput = form.total.oninput = upd;
+    $$("#cmode button").forEach((b) => (b.onclick = () => {
+      mode = b.dataset.m; form.dataset.mode = mode;
+      $$("#cmode button").forEach((x) => x.classList.toggle("on", x === b));
+      $("#totalWrap").hidden = mode !== "total";
+      $("#cmodeHint").textContent = mode === "total" ? "Указанные веса считаются пропорциями, ингредиенты без веса делят массу поровну." : "Без веса берётся обычная порция продукта.";
+      upd();
+    }));
+    form.dataset.mode = mode;
+    upd();
+  });
+  function calc(form, mode = form.dataset.mode) {
+    const parsed = N.parseText(S.index, form.ing.value);
+    const items = N.composeDish(parsed.filter((p) => p.food).map((p) => ({ food: p.food, grams: p.grams, explicit: p.qty != null })), mode === "total" ? form.total.value : 0);
+    const { per100, rawWeight } = N.recipePer100(items, 0);
+    return { items, miss: parsed.filter((p) => !p.food), per100, total: rawWeight };
+  }
+}
+
 // ---------- Продукты и рецепты ----------
 const FIELDS = [["kcal", "Ккал"], ["protein", "Белки, г"], ["fat", "Жиры, г"], ["carbs", "Углеводы, г"], ["fiber", "Клетчатка, г"], ["satfat", "Насыщ. жиры, г"], ["chol", "Холестерин, мг"]];
 
 function editFood(f = {}) {
   if (f.kind === "recipe") return editRecipe(f);
   modal(`<h2>${f.id ? "Продукт" : "Новый продукт"}</h2>
+    <label class="btn wide center" style="display:block;margin:0 0 12px;cursor:pointer">📷 Заполнить по фото этикетки<input type="file" name="photo" accept="image/*" hidden></label>
+    <p class="small muted" id="scanNote" hidden></p>
     <label class="f">Название<input name="name" required value="${esc(f.name || "")}"></label>
     <label class="f">Другие названия через запятую<input name="aliases" value="${esc((f.aliases || []).join(", "))}"></label>
-    <p class="small muted">На 100 г — смотрите на упаковке.</p>
+    <div class="grid2"><label class="f">Значения указаны<select name="basis"><option value="100">на 100 г</option><option value="portion">на порцию</option></select></label>
+    <label class="f" id="bwWrap" hidden>Вес порции, г<input name="basis_g" type="number" step="any" inputmode="decimal"></label></div>
     <div class="grid2">${FIELDS.map(([k, l]) => `<label class="f">${l}<input name="${k}" type="number" step="any" inputmode="decimal" value="${f[k] ?? ""}" ${k === "kcal" ? "required" : ""}></label>`).join("")}</div>
     <div class="grid2"><label class="f">Вес 1 шт, г<input name="piece_g" type="number" step="any" inputmode="decimal" value="${f.piece_g ?? ""}"></label>
     <label class="f">Обычная порция, г<input name="portion_g" type="number" step="any" inputmode="decimal" value="${f.portion_g ?? ""}"></label></div>
@@ -352,11 +415,60 @@ function editFood(f = {}) {
     else {
       const row = { name: form.name.value.trim(), aliases: form.aliases.value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
         piece_g: Number(form.piece_g.value) || null, portion_g: Number(form.portion_g.value) || null };
-      for (const [k] of FIELDS) row[k] = Number(form[k].value) || 0;
+      const bg = Number(form.basis_g.value);
+      if (form.basis.value === "portion" && !bg) { toast("Укажите вес порции"); return false; }
+      const kf = form.basis.value === "portion" ? 100 / bg : 1;
+      for (const [k] of FIELDS) row[k] = Math.round((Number(form[k].value) || 0) * kf * 10) / 10;
+      if (form.basis.value === "portion" && !row.portion_g) row.portion_g = bg;
       if (f.id) await q(S.sb.from("foods").update(row).eq("id", f.id));
       else await q(S.sb.from("foods").insert(row));
     }
     await refreshFoods();
+  }, (form) => {
+    form.basis.onchange = () => ($("#bwWrap").hidden = form.basis.value !== "portion");
+    form.photo.onchange = () => form.photo.files[0] && scanLabel(form.photo.files[0], form);
+  });
+}
+
+// Фото этикетки → функция Supabase label-scan → поля формы
+async function scanLabel(file, form) {
+  const note = $("#scanNote");
+  note.hidden = false; note.className = "small muted"; note.textContent = "Читаю этикетку…";
+  try {
+    const image = await shrinkImage(file, 1600);
+    const { data, error } = await S.sb.functions.invoke("label-scan", { body: { image, mediaType: "image/jpeg" } });
+    if (error) {
+      let msg = error.message;
+      try { msg = (await error.context.json()).error || msg; } catch {}
+      if (/not found|404/i.test(msg)) msg = "Функция распознавания ещё не установлена в Supabase (см. README).";
+      throw new Error(msg);
+    }
+    if (!data.found) throw new Error("На фото не видно таблицы пищевой ценности. Попробуйте снять её ближе.");
+    if (data.name && !form.name.value) form.name.value = data.name;
+    for (const [k] of FIELDS) if (data[k] != null) form[k].value = data[k];
+    form.basis.value = data.basis === "portion" ? "portion" : "100";
+    form.basis.onchange();
+    if (data.basis === "portion" && data.portion_g) form.basis_g.value = data.portion_g;
+    note.textContent = "Проверьте цифры и сохраните." + (data.note ? " " + data.note : "");
+  } catch (e) {
+    note.className = "small bad"; note.textContent = e.message;
+  }
+  form.photo.value = "";
+}
+
+function shrinkImage(file, max) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL("image/jpeg", 0.85).split(",")[1]);
+    };
+    img.onerror = () => reject(new Error("Не удалось открыть фото"));
+    img.src = URL.createObjectURL(file);
   });
 }
 
@@ -488,6 +600,15 @@ async function renderBody() {
   const ws = ms.filter((m) => m.weight != null).reverse();
   const start = ws[0]?.weight, cur = ws[ws.length - 1]?.weight, tgt = S.profile.target_weight;
   const rate = N.linearRate(ws.slice(-20).map((w) => ({ t: Date.parse(w.day), v: Number(w.weight) })));
+  const ov = S.profile.overrides || {};
+  const goalRows = [["waist", "Талия", ov.goal_waist], ["hips", "Бёдра", ov.goal_hips]].filter(([, , g]) => g).map(([k, l, g]) => {
+    const vals = ms.filter((m) => m[k] != null).reverse();
+    if (!vals.length) return `<div class="row between small" style="margin-top:10px"><span>${l}: цель ${g} см</span><span class="muted">нет замеров</span></div>`;
+    const s0 = Number(vals[0][k]), c = Number(vals[vals.length - 1][k]);
+    const done = s0 === g ? 1 : Math.max(0, Math.min(1, (s0 - c) / (s0 - g)));
+    return `<div class="row between small" style="margin-top:12px"><span><b>${l}</b> ${s0} → ${c} см, цель ${g}</span><span>${c - g > 0 ? "ещё " + r1(c - g) + " см" : "цель достигнута"}</span></div>
+      <div class="progress" style="margin-top:4px"><div style="width:${done * 100}%"></div></div>`;
+  }).join("");
   let prog = "";
   if (start && cur && tgt && start !== Number(tgt)) {
     const done = Math.max(0, Math.min(1, (start - cur) / (start - tgt)));
@@ -506,7 +627,7 @@ async function renderBody() {
   app.innerHTML = `<h1 style="margin-bottom:10px">Тело и активность</h1>
     <section class="card"><h2>Прогресс</h2>
       <div class="kpis"><div><div class="l">старт</div><div class="v">${start ?? "—"}</div></div><div><div class="l">сейчас</div><div class="v">${cur ?? "—"}</div></div><div><div class="l">цель</div><div class="v">${tgt ?? "—"}</div></div></div>
-      ${prog}${rate != null && ws.length >= 3 ? `<p class="small muted">Темп: ${rate > 0 ? "+" : ""}${r1(rate * 100) / 100} кг в неделю</p>` : ""}
+      ${prog}${rate != null && ws.length >= 3 ? `<p class="small muted">Темп: ${rate > 0 ? "+" : ""}${r1(rate * 100) / 100} кг в неделю</p>` : ""}${goalRows}
     </section>
     <section class="card"><h2>Замер за сегодня</h2>
       <form id="mf"><div class="grid3">${MF.map(([k, l]) => `<label class="f">${l}<input name="${k}" type="number" step="any" inputmode="decimal" value="${today[k] ?? ""}"></label>`).join("")}</div>
@@ -576,12 +697,14 @@ function renderProfile(first) {
       <div class="grid2"><label class="f">Пол<select name="sex"><option value="m" ${p.sex !== "f" ? "selected" : ""}>Мужской</option><option value="f" ${p.sex === "f" ? "selected" : ""}>Женский</option></select></label>
       <label class="f">Год рождения<input name="birth_year" type="number" inputmode="numeric" required value="${p.birth_year ?? ""}"></label>
       <label class="f">Рост, см<input name="height_cm" type="number" inputmode="decimal" required value="${p.height_cm ?? ""}"></label>
-      <label class="f">Вес сейчас, кг<input name="weight" type="number" step="any" inputmode="decimal" required value="${S.weight ?? ""}"></label></div>
+      <label class="f">Вес сейчас, кг<input name="weight" type="number" step="any" inputmode="decimal" placeholder="если не знаете — пусто" value="${S.weight ?? ""}"></label></div>
       <label class="f">Активность без учёта записанных тренировок<select name="activity">${N.ACTIVITY.map(([v, l]) => `<option value="${v}" ${Number(p.activity ?? 1.2) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <div class="grid2"><label class="f">Цель<select name="goal"><option value="lose" ${p.goal === "lose" ? "selected" : ""}>Снизить вес</option><option value="maintain" ${!p.goal || p.goal === "maintain" ? "selected" : ""}>Удержать вес</option><option value="gain" ${p.goal === "gain" ? "selected" : ""}>Набрать вес</option></select></label>
       <label class="f">Целевой вес, кг<input name="target_weight" type="number" step="any" inputmode="decimal" value="${p.target_weight ?? ""}"></label></div>
+      <div class="grid2"><label class="f">Цель по талии, см<input name="goal_waist" type="number" step="any" inputmode="decimal" value="${ov.goal_waist ?? ""}"></label>
+      <label class="f">Цель по бёдрам, см<input name="goal_hips" type="number" step="any" inputmode="decimal" value="${ov.goal_hips ?? ""}"></label></div>
       <label class="f">Темп, кг в неделю<select name="weekly_rate">${[0.25, 0.5, 0.75, 1].map((v) => `<option ${Number(p.weekly_rate ?? 0.5) === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-      ${first ? "" : `<h3>Нормы в день</h3><p class="small muted" style="margin-top:0">Пустое поле — считается автоматически (в скобках). Записанные тренировки добавляются к калориям дня.</p>
+      ${first ? "" : `<h3>Нормы в день</h3><p class="small muted" style="margin-top:0">Пустое поле — считается автоматически (в скобках). Записанные тренировки добавляются к калориям дня.${auto.weightEstimated ? " Вес не указан, поэтому расчёт приблизительный: по среднему весу для вашего роста." : ""}</p>
       <div class="grid2">${FIELDS.map(([k, l]) => `<label class="f">${l} (${auto[k]})<input name="ov_${k}" type="number" inputmode="decimal" value="${ov[k] ?? ""}"></label>`).join("")}</div>`}
       <div class="row">${first ? "" : `<button type="button" id="cancel">Отмена</button>`}<span class="grow"></span><button class="primary">Сохранить</button></div>
     </form>`;
@@ -592,6 +715,7 @@ function renderProfile(first) {
     const row = { id: S.user.id, name: f.name.value.trim(), sex: f.sex.value, birth_year: Number(f.birth_year.value), height_cm: Number(f.height_cm.value),
       activity: Number(f.activity.value), goal: f.goal.value, target_weight: Number(f.target_weight.value) || null, weekly_rate: Number(f.weekly_rate.value), overrides: {} };
     if (!first) for (const [k] of FIELDS) if (Number(f["ov_" + k].value) > 0) row.overrides[k] = Number(f["ov_" + k].value);
+    for (const k of ["goal_waist", "goal_hips"]) if (Number(f[k].value) > 0) row.overrides[k] = Number(f[k].value);
     const w = Number(f.weight.value);
     if (w && w !== Number(S.weight)) {
       await q(S.sb.from("measurements").upsert({ user_id: S.user.id, day: N.isoDay(), weight: w }, { onConflict: "user_id,day" }));
