@@ -113,7 +113,7 @@ nav#tabs button { flex: 1; background: none; padding: 6px 0; font-size: 11px; co
 nav#tabs button .ti { font-size: 19px; line-height: 1; }
 nav#tabs button.on { color: var(--accent); font-weight: 600; }
 
-dialog { border: 0; border-radius: 18px; padding: 0; width: min(560px, 94vw); max-height: 88vh; background: var(--card); color: var(--ink); }
+dialog { border: 0; border-radius: 18px; padding: 0; width: min(560px, 94vw); max-height: 88vh; max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; background: var(--card); color: var(--ink); }
 dialog::backdrop { background: #0007; }
 dialog form { padding: 16px; }
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); background: var(--ink); color: var(--bg);
@@ -136,3 +136,4 @@ button:disabled { opacity: .45; }
 #fl details[open] > summary > span:first-child::before { content: "▾ "; }
 #upd { position: fixed; left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 20; display: flex; align-items: center; gap: 10px;
   background: var(--card); color: var(--ink); border-radius: 14px; padding: 10px 10px 10px 16px; box-shadow: 0 4px 20px #0003; font-size: 15px; max-width: 616px; margin: 0 auto; }
+body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }

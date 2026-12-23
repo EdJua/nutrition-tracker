@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1701";
+import * as N from "./nutrition.js?v=2026-12-23.1709";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1701";
+const APP_VERSION = "2026-12-23.1709";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -330,7 +330,19 @@ function modal(html, onSubmit, init) {
     if (r !== false) dlg.close();
   };
   init?.(form);
-  dlg.showModal();
+  // iPhone прокручивает страницу под окном: фиксируем её, пока окно открыто
+  if (!document.body.classList.contains("locked")) {
+    const y = window.scrollY;
+    document.body.style.top = `-${y}px`;
+    document.body.classList.add("locked");
+    dlg.addEventListener("close", () => {
+      document.body.classList.remove("locked");
+      document.body.style.top = "";
+      window.scrollTo(0, y);
+    }, { once: true });
+  }
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop = 0;
 }
 
 function editEntry(e) {
