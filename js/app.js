@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.204436";
+import * as N from "./nutrition.js?v=2026-12-23.205045";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.204436";
+const APP_VERSION = "2026-12-23.205045";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -315,22 +315,39 @@ function nutrientInfo(key, tot, burned) {
   const rows = list.map((o) => `<div class="src"><span class="nm">${esc(o.name)} <span class="g">${r0(o.g)} г</span></span>
     <span class="num">${fmt(o.v)} ${n.unit}</span><span class="pct num muted">${total ? r0((o.v / total) * 100) : 0}%</span>
     <div class="sbar"><div style="width:${total ? (o.v / list[0].v) * 100 : 0}%;background:${n.color}"></div></div></div>`).join("");
-  modal(`<div class="row between"><h2 style="margin:0">${n.label}</h2><span class="num"><b>${st.eaten}</b> / ${st.target} ${n.unit}</span></div>
+  infoSheet(`<div class="row between"><h2 style="margin:0">${n.label}</h2><span class="num"><b>${st.eaten}</b> / ${st.target} ${n.unit}</span></div>
     <p class="small muted" style="margin:2px 0 10px">${dayLabel(S.day)}${key === "kcal" && burned ? `, с учётом активности +${r0(burned)}` : ""}</p>
     ${rows ? `<h3>Откуда</h3>${rows}` : `<p class="muted">За этот день ещё ничего не дало ${lbl === "калории" ? "калорий" : "этот показатель"}.</p>`}
-    <h3>Комментарии</h3>${notes.map((t) => `<p class="note">${esc(t)}</p>`).join("")}
-    <p class="small muted center" style="margin:10px 0 0">Нажмите в любом месте, чтобы закрыть</p>`, () => {});
-  // окно только для чтения: закрывается по тапу где угодно, но не по прокрутке пальцем
-  const dlg = $("#modal");
-  let x0 = 0, y0 = 0;
-  const down = (e) => { x0 = e.clientX; y0 = e.clientY; };
-  const up = (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) < 10) softClose(dlg); };
-  const tap = (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) < 10) softClose(dlg); };
-  dlg.classList.add("info");
-  dlg.addEventListener("pointerdown", down);
-  dlg.addEventListener("pointerup", up);
-  dlg.addEventListener("click", tap);
-  dlg.addEventListener("close", () => { dlg.classList.remove("info"); dlg.removeEventListener("pointerdown", down); dlg.removeEventListener("pointerup", up); dlg.removeEventListener("click", tap); }, { once: true });
+    <h3>Комментарии</h3>${notes.map((t) => `<p class="note">${esc(t)}</p>`).join("")}`);
+}
+// Окно только для чтения: свой слой на весь экран. Тап где угодно (по окну или по фону) закрывает,
+// прокрутка пальцем — нет. Нажатие достаётся самому слою, поэтому под окном ничего не срабатывает.
+function infoSheet(html) {
+  document.querySelector(".sheet")?.remove();
+  const el = document.createElement("div");
+  el.className = "sheet";
+  el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true");
+  el.innerHTML = `<div class="sheet-card">${html}</div>`;
+  const y = window.scrollY;
+  document.body.style.top = `-${y}px`;
+  document.body.classList.add("locked"); document.documentElement.classList.add("locked");
+  document.body.append(el);
+  document.activeElement?.blur?.();
+  let x0 = 0, y0 = 0, moved = false;
+  el.addEventListener("pointerdown", (e) => { x0 = e.clientX; y0 = e.clientY; moved = false; });
+  el.addEventListener("pointermove", (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) moved = true; });
+  el.addEventListener("touchmove", () => (moved = true), { passive: true });
+  const close = () => {
+    if (el.classList.contains("out")) return;
+    el.classList.add("out");
+    setTimeout(() => {
+      el.remove();
+      document.body.classList.remove("locked"); document.documentElement.classList.remove("locked");
+      document.body.style.top = ""; window.scrollTo(0, y);
+    }, still() ? 0 : 160);
+  };
+  el.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (!moved) close(); });
+  document.addEventListener("keydown", function esc(e) { if (e.key === "Escape") { close(); document.removeEventListener("keydown", esc); } });
 }
 function softClose(dlg) {
   if (!dlg.open || dlg.classList.contains("closing")) return;
