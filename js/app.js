@@ -372,7 +372,8 @@ function editEntry(e) {
     const k = g / Number(e.grams || 1);
     const upd = { grams: g, meal: f.m.value };
     // от цифр самой записи: правка или удаление рецепта в базе прошлые записи не меняет
-    for (const key of N.NKEYS) upd[key] = Math.round(Number(e[key]) * k * 100) / 100;
+    if (Number(e.grams) > 0) for (const key of N.NKEYS) upd[key] = Math.round(Number(e[key]) * k * 100) / 100;
+    else { const food = S.foods.find((x) => x.id === e.food_id); if (food) Object.assign(upd, N.nutrientsFor(food, g)); } // у записи с 0 г своих цифр на грамм нет
     await q(S.sb.from("entries").update(upd).eq("id", e.id));
     renderToday();
   });
