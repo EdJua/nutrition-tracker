@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1919";
+import * as N from "./nutrition.js?v=2026-12-23.1925";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1919";
+const APP_VERSION = "2026-12-23.1925";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -29,10 +29,16 @@ async function q(promise) {
 }
 // Запись в foods; если в базе ещё нет новых колонок (не выполнено обновление 2), пишем без них
 const mealsFrom = (form) => { const m = N.MEALS.filter((x) => form["meal_" + x]?.checked); return m.length ? m : null; };
+// Отметки становятся ручными, только если человек их поменял (или они уже были ручными).
+const mealsRow = (form, f) => {
+  const meals = mealsFrom(form);
+  const same = JSON.stringify(meals || []) === JSON.stringify(f?.meals || []);
+  return { meals, meals_manual: !!f?.meals_manual || !same };
+};
 async function foodsWrite(row, build) {
   let { data, error } = await build(row);
   if (error && /meals/.test(error.message || "")) { // обновление 4 ещё не выполнено
-    const { meals, ...rest } = row; row = rest;
+    const { meals, meals_manual, ...rest } = row; row = rest;
     ({ data, error } = await build(row));
   }
   if (error && /category|dish_type/.test(error.message || "")) {
@@ -185,7 +191,10 @@ function freqFor(meal) {
   const tagged = (f) => Array.isArray(f.meals) && f.meals.length > 0;
   const med = (a) => a.sort((x, y) => x - y)[Math.floor(a.length / 2)];
   return [...m.values()]
-    .filter((o) => (tagged(o.food) ? o.food.meals.includes(meal) : o.here > 0))
+    // Отметки, поставленные вручную, главные. Отметки из истории дополняются:
+    // продукт, который стали есть в этот приём (2+ раза за 60 дней), появляется сам.
+    .filter((o) => !tagged(o.food) ? o.here > 0
+      : o.food.meals.includes(meal) || (!o.food.meals_manual && o.here >= 2))
     .sort((a, b) => b.here - a.here || b.gAll.length - a.gAll.length)
     .slice(0, 14)
     .map((o) => ({ food: o.food, name: o.food.name, grams: Math.round(med(o.g.length ? o.g : o.gAll)) }));
@@ -560,7 +569,7 @@ function composeDish(opts = {}) {
       const same = S.foods.find((f) => f.id !== rec.id && f.name.toLowerCase() === name.toLowerCase());
       if (same) { toast(`«${same.name}» уже есть в базе — выберите другое название`); form.name.focus(); return false; }
       const row = { name, kind: "recipe", category: "dish", dish_type: st.type, aliases: form.aliases.value.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean),
-        ingredients: r.items.map((i) => ({ food_id: i.food.id, name: i.food.name, grams: i.grams })), cooked_g: r.cooked, portion_g: Number(form.portion.value) || null, meals: mealsFrom(form), ...r.per100 };
+        ingredients: r.items.map((i) => ({ food_id: i.food.id, name: i.food.name, grams: i.grams })), cooked_g: r.cooked, portion_g: Number(form.portion.value) || null, ...mealsRow(form, rec), ...r.per100 };
       if (rec.id) await foodsWrite(row, (x) => S.sb.from("foods").update(x).eq("id", rec.id));
       else await foodsWrite(row, (x) => S.sb.from("foods").insert(x));
       await refreshFoods();
@@ -769,7 +778,7 @@ function editFood(f = {}, opts = {}) {
     if (btn === "del") { if (!confirm("Удалить продукт из общей базы?")) return false; await q(S.sb.from("foods").delete().eq("id", f.id)); }
     else {
       const row = { name: form.name.value.trim(), aliases: form.aliases.value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
-        piece_g: Number(form.piece_g.value) || null, portion_g: Number(form.portion_g.value) || null, category: form.category.value || null, meals: mealsFrom(form) };
+        piece_g: Number(form.piece_g.value) || null, portion_g: Number(form.portion_g.value) || null, category: form.category.value || null, ...mealsRow(form, f) };
       const bg = Number(form.basis_g.value);
       if (form.basis.value === "portion" && !bg) { toast("Укажите вес порции"); return false; }
       const kf = form.basis.value === "portion" ? 100 / bg : 1;
