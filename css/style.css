@@ -134,3 +134,5 @@ button:disabled { opacity: .45; }
 #fl summary::-webkit-details-marker { display: none; }
 #fl summary > span:first-child::before { content: "▸ "; color: var(--muted); }
 #fl details[open] > summary > span:first-child::before { content: "▾ "; }
+#upd { position: fixed; left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 20; display: flex; align-items: center; gap: 10px;
+  background: var(--card); color: var(--ink); border-radius: 14px; padding: 10px 10px 10px 16px; box-shadow: 0 4px 20px #0003; font-size: 15px; max-width: 616px; margin: 0 auto; }

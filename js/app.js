@@ -1,6 +1,9 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import * as N from "./nutrition.js";
 
+// Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
+const APP_VERSION = "2026-12-23.1645";
+
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -11,7 +14,7 @@ const app = $("#app");
 const S = {
   sb: null, user: null, profile: null, targets: null, weight: null,
   foods: [], index: [], day: N.isoDay(), tab: "today", entries: [], acts: [], freq: [],
-  meal: N.mealByHour(new Date().getHours()), draft: "", parsed: [], period: 7,
+  meal: N.mealByHour(new Date().getHours()), draft: localStorage.getItem("draft") || "", parsed: [], period: 7,
 };
 
 function toast(msg) {
@@ -244,7 +247,7 @@ async function renderToday() {
   $("#next").onclick = () => { if (S.day < N.isoDay()) { S.day = N.addDays(S.day, 1); renderToday(); } };
   $$("#meals .chip").forEach((b) => (b.onclick = () => { S.meal = b.dataset.m; $$("#meals .chip").forEach((x) => x.classList.toggle("on", x === b)); }));
   const txt = $("#txt");
-  txt.oninput = () => { S.draft = txt.value; reparse(); };
+  txt.oninput = () => { S.draft = txt.value; localStorage.setItem("draft", S.draft); reparse(); };
   $$("#freq .chip").forEach((b) => (b.onclick = () => {
     const f = S.freq[b.dataset.i];
     txt.value = (txt.value.trim() ? txt.value.trim().replace(/,$/, "") + ", " : "") + `${f.name} ${f.grams}`;
@@ -310,6 +313,7 @@ async function saveDraft() {
   $("#save").disabled = true;
   await q(S.sb.from("entries").insert(rows));
   S.draft = miss.map((p) => p.raw).join(", ");
+  localStorage.setItem("draft", S.draft);
   S.freq = [];
   toast(`Записано: ${rows.length}`);
   renderToday();
@@ -843,10 +847,38 @@ function renderProfile(first) {
   };
 }
 
+// ---------- Обновление приложения ----------
+// Сравниваем версию загруженного кода с version.json на сайте; если вышла новая — показываем полоску.
+async function checkUpdate() {
+  try {
+    const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
+    const { version } = await r.json();
+    if (version && version !== APP_VERSION) showUpdateBar();
+  } catch {}
+}
+function showUpdateBar() {
+  if ($("#upd")) return;
+  const bar = document.createElement("div");
+  bar.id = "upd";
+  bar.innerHTML = `<span class="grow">Вышло обновление приложения</span><button class="primary" id="updGo">Обновить</button>`;
+  document.body.appendChild(bar);
+  $("#updGo").onclick = async () => {
+    if ($("#modal").open && !confirm("Открытая форма не сохранена и закроется. Обновить?")) return;
+    $("#updGo").disabled = true; $("#updGo").textContent = "Обновляю…";
+    // обновить файлы в кэше браузера, затем перезапустить; текст в поле ввода сохранён
+    await Promise.all(["./", "index.html", "js/app.js", "js/nutrition.js", "css/style.css", "config.js", "manifest.json"]
+      .map((u) => fetch(u, { cache: "reload" }).catch(() => {})));
+    location.reload();
+  };
+}
+setInterval(checkUpdate, 15 * 60 * 1000);
+setTimeout(checkUpdate, 3000);
+
 // Вернулись в приложение: новый день и свежие данные (второй человек мог добавить продукты)
 let wasToday = true;
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") { wasToday = S.day === N.isoDay(); return; }
+  checkUpdate();
   if (!S.user || !S.targets) return;
   if (wasToday) S.day = N.isoDay();
   refreshFoods().catch(() => {});
