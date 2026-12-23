@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1737";
+import * as N from "./nutrition.js?v=2026-12-23.1818";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1737";
+const APP_VERSION = "2026-12-23.1818";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -250,8 +250,10 @@ async function renderToday() {
   txt.oninput = () => { S.draft = txt.value; localStorage.setItem("draft", S.draft); reparse(); };
   $$("#freq .chip").forEach((b) => (b.onclick = () => {
     const f = S.freq[b.dataset.i];
-    txt.value = (txt.value.trim() ? txt.value.trim().replace(/,$/, "") + ", " : "") + `${f.name} ${f.grams}`;
-    S.draft = txt.value; reparse();
+    const same = S.parsed.find((p) => p.food && p.food.name === f.name && p.raw && txt.value.includes(p.raw));
+    if (same) txt.value = txt.value.replace(same.raw, `${f.name} ${Math.round((same.grams || 0) + f.grams)}`);
+    else txt.value = (txt.value.trim() ? txt.value.trim().replace(/,$/, "") + ", " : "") + `${f.name} ${f.grams}`;
+    S.draft = txt.value; localStorage.setItem("draft", S.draft); reparse();
   }));
   $("#save").onclick = saveDraft;
   $("#compose").onclick = () => composeDish();
@@ -277,12 +279,19 @@ function pastOk() {
   return confirm(`Это прошедший день (${d}). Точно внести изменения?`);
 }
 
+// Совпадает ли найденное с введённым названием точно (по названию или синониму)
+function exactFood(p) {
+  const n = N.norm(p.name || "");
+  if (!n || !p.food) return false;
+  return [p.food.name, ...(p.food.aliases || [])].some((a) => N.norm(a) === n);
+}
+
 function reparse() {
   S.parsed = N.parseText(S.index, S.draft);
   const pv = $("#pv");
   if (!pv) return;
   pv.innerHTML = (S.parsed.some((p) => p.food) ? `<div class="pv pvh"><span>Продукт</span><span class="right">Вес, г</span><span class="right">ккал</span></div>` : "") + S.parsed.map((p, i) => p.food
-    ? `<div class="pv"><div class="nm"><select data-i="${i}" aria-label="Продукт">${p.alts.map((f) => `<option value="${f.id}" ${f.id === p.food.id ? "selected" : ""}>${esc(f.name)}${f.kind === "recipe" ? " (рецепт)" : ""}</option>`).join("")}</select></div>
+    ? `<div class="pv"><div class="nm"><select data-i="${i}" aria-label="Продукт">${p.alts.map((f) => `<option value="${f.id}" ${f.id === p.food.id ? "selected" : ""}>${esc(f.name)}${f.kind === "recipe" ? " (рецепт)" : ""}</option>`).join("")}${exactFood(p) ? "" : `<option value="new">＋ Создать «${esc(cap(p.name || p.raw))}»</option>`}</select></div>
        <input type="number" inputmode="decimal" data-g="${i}" value="${p.grams}" aria-label="Граммы"><span class="num right">${r0(N.nutrientsFor(p.food, p.grams).kcal)}</span></div>`
     : `<div class="pv miss"><div class="nm"><div>Не нашёл: «${esc(p.name || p.raw)}»</div></div><button class="link" data-new="${i}">Создать</button><span></span></div>`).join("");
   const ok = S.parsed.filter((p) => p.food && p.grams > 0);
@@ -292,6 +301,7 @@ function reparse() {
   btn.textContent = ok.length ? `Записать · ${r0(kcal)} ккал` : "Записать";
   $$("#pv select").forEach((s) => (s.onchange = () => {
     const p = S.parsed[s.dataset.i];
+    if (s.value === "new") { s.value = p.food.id; return editFood({ name: cap(p.name || p.raw) }); }
     p.food = S.foods.find((f) => String(f.id) === s.value);
     p.grams = Math.round(N.gramsFor(p.food, p.qty, p.unit));
     renderPreviewOnly();
@@ -523,7 +533,7 @@ function composeDish() {
 // ---------- Продукты и рецепты ----------
 const FIELDS = [["kcal", "Ккал"], ["protein", "Белки, г"], ["fat", "Жиры, г"], ["carbs", "Углеводы, г"], ["fiber", "Клетчатка, г"], ["satfat", "Насыщ. жиры, г"], ["chol", "Холестерин, мг"]];
 
-function editFood(f = {}) {
+function editFood(f = {}, opts = {}) {
   if (f.kind === "recipe") return editRecipe(f);
   modal(`<h2>${f.id ? "Продукт" : "Новый продукт"}</h2>
     <label class="btn wide center" style="display:block;margin:0 0 12px;cursor:pointer">📷 Заполнить по фото этикетки<input type="file" name="photo" accept="image/*" hidden></label>
@@ -549,18 +559,43 @@ function editFood(f = {}) {
       if (form.basis.value === "portion" && !row.portion_g) row.portion_g = bg;
       if (f.id) await foodsWrite(row, (r) => S.sb.from("foods").update(r).eq("id", f.id));
       else await foodsWrite(row, (r) => S.sb.from("foods").insert(r));
+      await refreshFoods();
+      opts.onSaved?.(row.name);
+      return;
     }
     await refreshFoods();
   }, (form) => {
     form.basis.onchange = () => ($("#bwWrap").hidden = form.basis.value !== "portion");
     form.photo.onchange = () => form.photo.files[0] && scanLabel(form.photo.files[0], form);
+    if (opts.file) setTimeout(() => scanLabel(opts.file, form), 0);
   });
+}
+
+// Фото этикетки прямо из ввода еды: распознать → сохранить продукт в базу → добавить в текст, остаётся вписать вес
+function photoToDraft() {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*";
+  inp.onchange = () => {
+    const file = inp.files[0];
+    if (!file) return;
+    editFood({}, { file, onSaved: (name) => addToDraft(name + " ") });
+  };
+  inp.click();
+}
+function addToDraft(text) {
+  const t = (S.draft || "").trim().replace(/,$/, "");
+  S.draft = (t ? t + ", " : "") + text;
+  localStorage.setItem("draft", S.draft);
+  if (S.tab === "today") renderToday();
+  const txt = $("#txt");
+  if (txt) { txt.focus(); txt.setSelectionRange(txt.value.length, txt.value.length); }
 }
 
 // Фото этикетки → функция Supabase label-scan → поля формы
 async function scanLabel(file, form) {
   const note = $("#scanNote");
-  note.hidden = false; note.className = "small muted"; note.textContent = "Читаю этикетку…";
+  note.hidden = false; note.className = "small muted scanning"; note.innerHTML = `<span class="spin" aria-hidden="true"></span>Читаю этикетку… обычно 5–10 секунд`;
+  const btn = form.photo.closest("label"); btn.classList.add("busy");
   try {
     const image = await shrinkImage(file, 1600);
     const { data, error } = await S.sb.functions.invoke("label-scan", { body: { image, mediaType: "image/jpeg" } });
@@ -577,9 +612,11 @@ async function scanLabel(file, form) {
     form.basis.onchange();
     if (data.basis === "portion" && data.portion_g) form.basis_g.value = data.portion_g;
     note.textContent = "Проверьте цифры и сохраните." + (data.note ? " " + data.note : "");
+    note.className = "small muted";
   } catch (e) {
     note.className = "small bad"; note.textContent = e.message;
   }
+  btn.classList.remove("busy");
   form.photo.value = "";
 }
 

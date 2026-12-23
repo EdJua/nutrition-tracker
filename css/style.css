@@ -149,3 +149,6 @@ button:disabled { opacity: .45; }
 body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }
 [hidden] { display: none !important; }
 html.locked { overflow: hidden; height: 100%; }
+.spin { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+label.busy { opacity: .5; pointer-events: none; }
