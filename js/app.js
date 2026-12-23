@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.210345";
+import * as N from "./nutrition.js?v=2026-12-23.230959";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.210345";
+const APP_VERSION = "2026-12-23.230959";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -380,9 +380,10 @@ async function renderToday() {
   app.innerHTML = `
     <div class="dayhead">
       <button class="icon" id="prev" aria-label="Предыдущий день">${icon("left")}</button>
-      <div class="center"><h1>${dayLabel(S.day)}</h1><div class="who">${esc(S.profile.name || "")}</div></div>
+      <div class="center"><h1>${dayLabel(S.day)}</h1></div>
       <button class="icon" id="next" aria-label="Следующий день" ${S.day >= N.isoDay() ? "disabled style=opacity:.25" : ""}>${icon("right")}</button>
     </div>
+    <div id="weekly"></div>
     <section class="card" id="tbars">${barsHTML(tot, S.targets, burned)}</section>
     <section class="card" id="add">
       <div class="row between" style="margin-bottom:8px"><h2 style="margin:0">Записать еду</h2><button type="button" class="cam" id="cam" aria-label="Добавить продукт по фото этикетки">${icon("camera")}</button></div>
@@ -402,6 +403,7 @@ async function renderToday() {
       ${S.acts.length ? `<h3><span>Активность</span></h3>${S.acts.map((a) => `<div class="ent"><span class="nm">${esc(a.kind)} <span class="g">${r0(a.minutes)} мин</span></span><span class="k good">−${r0(a.kcal)}</span><button class="icon" data-adel="${a.id}" aria-label="Удалить">${icon("x")}</button></div>`).join("")}` : ""}
     </section>`;
 
+  if (S.day === N.isoDay()) weeklyReview().catch(() => {});
   $$("#tbars .bar").forEach((el) => {
     el.setAttribute("role", "button"); el.tabIndex = 0;
     el.onclick = () => nutrientInfo(el.dataset.k, tot, burned);
@@ -1093,6 +1095,74 @@ async function refreshFoods() {
   if (S.tab === "base") renderBase();
 }
 
+// ---------- Итоги недели ----------
+// В первый заход на неделе (с понедельника) приложение само собирает сводку за прошлую неделю
+// и просит у ИИ короткий разбор. Разбор хранится в weekly_reviews и показывается карточкой, пока не нажмёшь «Понятно».
+function mondayOf(day) { const d = new Date(day + "T12:00:00").getDay(); return N.addDays(day, -((d + 6) % 7)); }
+function weeklyHTML(r, withBtn) {
+  const v = r.review || {};
+  const li = (arr, cls) => (arr || []).map((t) => `<div class="rec ${cls}">${esc(t)}</div>`).join("");
+  const from = new Date(r.week_start + "T12:00:00"), to = new Date(N.addDays(r.week_start, 6) + "T12:00:00");
+  const f = (d) => d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+  return `<section class="card weekly"><div class="row between"><h2 style="margin:0">${esc(v.title || "Итоги недели")}</h2><span class="small muted">${f(from)} – ${f(to)}</span></div>
+    <div style="margin-top:8px">${li(v.wins, "good")}${li(v.gaps, "warn")}${v.focus ? `<div class="rec info"><b>На эту неделю:</b> ${esc(v.focus)}</div>` : ""}</div>
+    ${withBtn ? `<button class="wide" id="wseen" style="margin-top:12px">Понятно</button>` : ""}</section>`;
+}
+async function weeklySummary(week) {
+  const end = N.addDays(week, 6);
+  const [entries, acts, ms] = await Promise.all([
+    fetchAll(() => S.sb.from("entries").select("day,name,grams,kcal,protein,fat,carbs,fiber,chol,satfat").gte("day", week).lte("day", end)),
+    fetchAll(() => S.sb.from("activities").select("day,kind,minutes,kcal").gte("day", week).lte("day", end)),
+    q(S.sb.from("measurements").select("day,weight,waist,hips,chest").gte("day", N.addDays(week, -28)).lte("day", end).order("day")),
+  ]);
+  const days = [];
+  for (let d = week; d <= end; d = N.addDays(d, 1)) {
+    const t = N.sumRows(entries.filter((e) => e.day === d));
+    if (t.kcal > 0) days.push({ day: d, ...Object.fromEntries(N.NKEYS.map((k) => [k, Math.round(t[k] * 10) / 10])) });
+  }
+  if (days.length < 3) return null;
+  const avg = Object.fromEntries(N.NKEYS.map((k) => [k, Math.round(days.reduce((a, d) => a + d[k], 0) / days.length * 10) / 10]));
+  const top = Object.fromEntries(["kcal", "protein", "fiber", "satfat", "chol"].map((k) => [k, N.topSources(entries, k, 4)]));
+  const often = [...entries.reduce((m, e) => m.set(e.name, (m.get(e.name) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([n]) => n);
+  const series = (k) => ms.filter((m) => m[k] != null).map((m) => ({ day: m.day, v: Number(m[k]) }));
+  const ch = (k) => { const a = series(k); return a.length ? { first: a[0], last: a.at(-1) } : null; };
+  const p = S.profile || {}, ov = p.overrides || {};
+  return {
+    week: { from: week, to: end }, days_logged: days.length,
+    person: { sex: p.sex, age: p.birth_year ? new Date().getFullYear() - p.birth_year : null, goal: p.goal, target_weight: p.target_weight, goal_waist: ov.goal_waist, goal_hips: ov.goal_hips },
+    targets: S.targets, avg, days, top_sources: top, often_eaten: often,
+    activity: { sessions: acts.length, minutes: acts.reduce((a, x) => a + Number(x.minutes || 0), 0), kcal: acts.reduce((a, x) => a + Number(x.kcal || 0), 0) },
+    weight: ch("weight"), waist: ch("waist"), hips: ch("hips"),
+  };
+}
+async function weeklyReview() {
+  const week = N.addDays(mondayOf(N.isoDay()), -7);
+  const box = $("#weekly");
+  if (!box) return;
+  const { data: have, error } = await S.sb.from("weekly_reviews").select("*").eq("week_start", week).maybeSingle();
+  if (error) return; // таблицы ещё нет
+  let r = have;
+  if (!r) {
+    const key = "wr_try_" + week; // не чаще раза в 6 часов, если что-то не получилось
+    if (Date.now() - Number(localStorage.getItem(key) || 0) < 6 * 3600e3) return;
+    const summary = await weeklySummary(week);
+    if (!summary || !$("#weekly")) return; // меньше трёх дней с записями — разбирать нечего
+    localStorage.setItem(key, String(Date.now()));
+    box.innerHTML = `<section class="card"><p class="muted" style="margin:0"><span class="spin"></span>Готовлю итоги прошлой недели…</p></section>`;
+    try {
+      const review = await callFn("weekly-review", { summary }, 40);
+      const { data } = await S.sb.from("weekly_reviews").upsert({ user_id: S.user.id, week_start: week, review }, { onConflict: "user_id,week_start" }).select().single();
+      r = data || { week_start: week, review, seen: false };
+    } catch { box.innerHTML = ""; return; }
+  }
+  if (r.seen || !$("#weekly")) { box.innerHTML = ""; return; }
+  box.innerHTML = weeklyHTML(r, true);
+  $("#wseen").onclick = async () => {
+    animateHeight(box, () => (box.innerHTML = ""));
+    await S.sb.from("weekly_reviews").update({ seen: true }).eq("week_start", week);
+  };
+}
+
 // ---------- Анализ ----------
 async function renderStats() {
   app.innerHTML = `<p class="muted center pad">Считаю…</p>`;
@@ -1117,6 +1187,7 @@ async function renderStats() {
 
   app.innerHTML = `<h1 style="margin-bottom:12px">Анализ</h1>
     <div class="seg">${[[7, "Неделя"], [30, "Месяц"], [90, "3 месяца"]].map(([p, l]) => `<button data-p="${p}" class="${p === S.period ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div id="wlast"></div>
     <section class="card"><h2>Рекомендации</h2>${recs.map((r) => `<div class="rec ${r.level}">${esc(r.text)}</div>`).join("")}</section>
     <section class="card"><h2>Калории по дням</h2>${kcalChart(days, S.targets.kcal)}<div class="tip" id="tip1">Нажмите на столбик, чтобы увидеть число</div></section>
     <section class="card"><h2>В среднем за день</h2><p class="small muted" style="margin-top:-6px">по ${logged.length} дням с записями</p>${barsHTML(avg, S.targets)}</section>
@@ -1129,6 +1200,9 @@ async function renderStats() {
     <section class="card"><h2>Активность</h2><div class="kpis"><div><div class="v">${acts.length}</div><div class="l">занятий</div></div><div><div class="v">${r0(actMin / 60 * 10) / 10}</div><div class="l">часов</div></div><div><div class="v">${r0(actK)}</div><div class="l">ккал</div></div></div></section>`;
   $$(".seg button").forEach((b) => (b.onclick = () => { S.period = Number(b.dataset.p); renderStats(); }));
   if ($("#toBody")) $("#toBody").onclick = () => go("body");
+  S.sb.from("weekly_reviews").select("*").order("week_start", { ascending: false }).limit(1).then(({ data }) => {
+    if (data?.[0] && $("#wlast")) $("#wlast").innerHTML = weeklyHTML(data[0], false);
+  });
   $$("svg [data-tip]").forEach((el) => (el.onclick = el.onmouseenter = () => {
     const tip = el.closest("section").querySelector(".tip");
     tip.textContent = el.dataset.tip;

@@ -1,5 +1,6 @@
 // Мини-заглушка supabase-js для проверки интерфейса без сервера (tools/test-ui.mjs).
-const DB = JSON.parse(localStorage.getItem("mockdb") || "null") || { foods: [], profiles: [], entries: [], measurements: [], activities: [], seq: 1 };
+const DB = JSON.parse(localStorage.getItem("mockdb") || "null") || { foods: [], profiles: [], entries: [], measurements: [], activities: [], weekly_reviews: [], seq: 1 };
+DB.weekly_reviews ||= [];
 const save = () => localStorage.setItem("mockdb", JSON.stringify(DB));
 const UID = "u1";
 
@@ -47,7 +48,7 @@ class Q {
 export function createClient() {
   return {
     from: (t) => new Q(t),
-    functions: { invoke: async (name) => name === "food-search" ? ({ data: { found: true, name: "Голубцы ленивые", basis: "100g", kcal: 150, protein: 9, fat: 8, carbs: 11, fiber: 1.5, satfat: 3, chol: 30, kcal_min: 120, kcal_max: 190, note: "Среднее по 3 рецептам со свининой.", sources: [{ title: "Пример", url: "https://example.org/a" }] }, error: null }) : ({ data: { found: true, name: "Йогурт тест", basis: "portion", portion_g: 150, kcal: 120, protein: 9, fat: 3, carbs: 14, fiber: null, satfat: 2, chol: null, note: "Холестерин не указан" }, error: null }) },
+    functions: { invoke: async (name) => name === "weekly-review" ? ({ data: { title: "Ровная неделя", wins: ["Белок в норме 5 дней из 7"], gaps: ["Клетчатки в среднем 18 г из 31: добавь чечевицу или овощи"], focus: "Добрать клетчатку до 25 г в день." }, error: null }) : name === "food-search" ? ({ data: { found: true, name: "Голубцы ленивые", basis: "100g", kcal: 150, protein: 9, fat: 8, carbs: 11, fiber: 1.5, satfat: 3, chol: 30, kcal_min: 120, kcal_max: 190, note: "Среднее по 3 рецептам со свининой.", sources: [{ title: "Пример", url: "https://example.org/a" }] }, error: null }) : ({ data: { found: true, name: "Йогурт тест", basis: "portion", portion_g: 150, kcal: 120, protein: 9, fat: 3, carbs: 14, fiber: null, satfat: 2, chol: null, note: "Холестерин не указан" }, error: null }) },
     auth: {
       getSession: async () => ({ data: { session: localStorage.getItem("mockauth") ? { user: { id: UID } } : null } }),
       signInWithPassword: async () => { localStorage.setItem("mockauth", "1"); return { error: null }; },
