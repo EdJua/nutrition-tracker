@@ -24,6 +24,17 @@ async function q(promise) {
   if (error) { toast("Ошибка: " + error.message); throw error; }
   return data;
 }
+// Запись в foods; если в базе ещё нет новых колонок (не выполнено обновление 2), пишем без них
+async function foodsWrite(row, build) {
+  let { data, error } = await build(row);
+  if (error && /category|dish_type/.test(error.message || "")) {
+    const { category, dish_type, ...rest } = row;
+    ({ data, error } = await build(rest));
+    if (!error) toast("Выполните в Supabase файл обновления 2, чтобы сохранялись группы продуктов");
+  }
+  if (error) { toast("Ошибка: " + error.message); throw error; }
+  return data;
+}
 async function fetchAll(build) {
   const out = [];
   for (let from = 0; ; from += 1000) {
@@ -337,61 +348,114 @@ function editEntry(e) {
 
 // ---------- Собрать блюдо ----------
 function composeDish() {
+  const st = { type: localStorage.getItem("dishType") || "salad", items: [], mode: "each", showAll: false, nameTouched: false };
+  const local = JSON.parse(localStorage.getItem("dishUsage") || "{}");
+  const usage = N.dishUsage(S.foods, local);
+  const typeLabel = () => N.DISH_TYPES.find((d) => d.key === st.type)?.label || "Блюдо";
+  let calc;
   modal(`<h2>Собрать блюдо</h2>
-    <label class="f">Название<input name="name" value="Салат" required></label>
-    <label class="f">Ингредиенты, по одному в строке<textarea name="ing" rows="5" placeholder="огурец 150\nпомидор 200\nперец\nмасло оливковое 10"></textarea></label>
-    <div class="seg" id="cmode"><button type="button" data-m="each" class="on">Вес каждого</button><button type="button" data-m="total">Общая масса</button></div>
+    <div class="chips wrap" id="ctype" style="flex-wrap:wrap">${N.DISH_TYPES.map((d) => `<button type="button" class="chip" data-t="${d.key}">${d.label}</button>`).join("")}</div>
+    <label class="f">Название<input name="name" required></label>
+    <div id="citems"></div>
+    <input name="find" placeholder="Найти продукт или написать «огурец 150»" autocomplete="off" style="margin:4px 0 6px">
+    <div class="chips wrap" id="cfound" style="flex-wrap:wrap"></div>
+    <h3 style="margin-top:6px">Добавить</h3>
+    <div class="chips wrap" id="csug" style="flex-wrap:wrap"></div>
+    <div class="seg" id="cmode" style="margin-top:10px"><button type="button" data-m="each" class="on">Вес каждого</button><button type="button" data-m="total">Общая масса</button></div>
     <label class="f" id="totalWrap" hidden>Общая масса блюда, г<input name="total" type="number" inputmode="decimal" placeholder="например 600"></label>
-    <p class="small muted" id="cmodeHint">Без веса берётся обычная порция продукта.</p>
-    <div id="cpv" class="small"></div>
+    <p class="small muted" id="cmodeHint"></p>
+    <div id="csum" class="small"></div>
     <label class="f">Я съел, г<input name="eat" type="number" inputmode="decimal" placeholder="всё блюдо"></label>
     <label class="row small" style="margin:0 0 12px"><input type="checkbox" name="keep" style="width:auto"> Сохранить в базу, чтобы потом писать просто по названию</label>
     <div class="row"><button value="cancel" formnovalidate>Отмена</button><span class="grow"></span><button class="primary" value="ok">Записать</button></div>`,
   async (btn, form) => {
     const r = calc(form);
-    if (!r.items.length || r.miss.length) { toast(r.miss.length ? "Не все ингредиенты найдены" : "Добавьте ингредиенты"); return false; }
+    if (!r.items.length) { toast("Добавьте ингредиенты"); return false; }
     const eat = Number(form.eat.value) || r.total;
-    const name = form.name.value.trim() || "Блюдо";
+    const name = form.name.value.trim() || typeLabel();
     let foodId = null;
     if (form.keep.checked) {
-      const row = { name, kind: "recipe", aliases: [], ingredients: r.items.map((i) => ({ food_id: i.food.id, name: i.food.name, grams: i.grams })),
+      const row = { name, kind: "recipe", category: "dish", dish_type: st.type, aliases: [], ingredients: r.items.map((i) => ({ food_id: i.food.id, name: i.food.name, grams: i.grams })),
         cooked_g: r.total, portion_g: eat, ...r.per100 };
-      const saved = await q(S.sb.from("foods").upsert(row, { onConflict: "name" }).select("id").single());
+      const saved = await foodsWrite(row, (r) => S.sb.from("foods").upsert(r, { onConflict: "name" }).select("id").single());
       foodId = saved.id;
-      refreshFoods().catch(() => {});
     }
     const n = {};
     for (const k of N.NKEYS) n[k] = Math.round(r.per100[k] * eat) / 100;
     await q(S.sb.from("entries").insert({ day: S.day, meal: S.meal, food_id: foodId, name, grams: eat, ...n }));
+    // запомнить, что кладёте в этот тип блюда
+    const u = (local[st.type] ||= {});
+    for (const i of r.items) u[i.food.id] = (u[i.food.id] || 0) + 1;
+    localStorage.setItem("dishUsage", JSON.stringify(local));
+    localStorage.setItem("dishType", st.type);
+    if (foodId) refreshFoods().catch(() => {});
     toast(`Записано: ${name}, ${r0(eat)} г`);
     S.freq = [];
     renderToday();
   },
   (form) => {
-    let mode = "each";
-    const upd = () => {
-      const r = calc(form, mode);
-      $("#cpv").innerHTML = r.items.map((i) => `<div>✓ ${esc(i.food.name)} — <b>${i.grams} г</b>${mode === "total" && !i.explicit ? " <span class=muted>(поровну)</span>" : ""}</div>`).join("") +
-        r.miss.map((m) => `<div class="bad">✗ не найдено: ${esc(m.raw)}</div>`).join("") +
-        (r.items.length ? `<p class="muted">Всего ${r0(r.total)} г · на 100 г: <b>${r0(r.per100.kcal)} ккал</b>, Б ${r.per100.protein}, Ж ${r.per100.fat}, У ${r.per100.carbs}, Кл ${r.per100.fiber}</p>` : "");
+    const setType = (t) => {
+      st.type = t; st.showAll = false;
+      $$("#ctype .chip").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+      if (!st.nameTouched) form.name.value = typeLabel();
+      draw();
     };
-    form.ing.oninput = form.total.oninput = upd;
+    const add = (food, grams = null) => {
+      if (!food || st.items.some((i) => i.food.id === food.id)) return;
+      st.items.push({ food, grams });
+      draw();
+    };
+    const draw = () => {
+      $("#citems").innerHTML = st.items.length ? st.items.map((it, k) => `<div class="pv"><div class="nm">${esc(it.food.name)}</div>
+        <input type="number" inputmode="decimal" data-k="${k}" value="${it.grams ?? ""}" placeholder="${st.mode === "total" ? "поровну" : r0(N.gramsFor(it.food, null)) + " г"}" aria-label="Граммы">
+        <button type="button" class="icon" data-rm="${k}" aria-label="Убрать ${esc(it.food.name)}">×</button></div>`).join("")
+        : `<p class="small muted">Нажимайте на продукты ниже, чтобы добавить их в блюдо.</p>`;
+      $$("#citems input").forEach((inp) => (inp.oninput = () => { st.items[inp.dataset.k].grams = inp.value === "" ? null : Number(inp.value); summary(); }));
+      $$("#citems [data-rm]").forEach((b) => (b.onclick = () => { st.items.splice(Number(b.dataset.rm), 1); draw(); }));
+      const ex = new Set(st.items.map((i) => i.food.id));
+      const sug = N.suggestIngredients(S.foods, st.type, usage[st.type] || {}, ex);
+      const shown = st.showAll ? sug : sug.slice(0, 24);
+      $("#csug").innerHTML = shown.map((f) => `<button type="button" class="chip" data-id="${f.id}">${esc(f.name)}</button>`).join("") +
+        (sug.length > shown.length ? `<button type="button" class="chip" id="cmore">ещё ${sug.length - shown.length}…</button>` : "");
+      $$("#csug [data-id]").forEach((b) => (b.onclick = () => add(S.foods.find((f) => String(f.id) === b.dataset.id))));
+      if ($("#cmore")) $("#cmore").onclick = () => { st.showAll = true; draw(); };
+      $("#cmodeHint").textContent = st.mode === "total" ? "Вписанный вес — точное количество (например, масло 10 г). Остальное делят поровну ингредиенты без веса. Если вес вписан у всех — пересчёт пропорционально." : "Без веса берётся обычная порция продукта.";
+      summary();
+    };
+    const summary = () => {
+      const r = calc(form);
+      $("#csum").innerHTML = r.items.length ? `<p class="muted">${st.mode === "total" ? r.items.map((i) => `${esc(i.food.name)} ${i.grams} г`).join(" · ") + "<br>" : ""}Всего ${r0(r.total)} г · на 100 г: <b>${r0(r.per100.kcal)} ккал</b>, Б ${r.per100.protein}, Ж ${r.per100.fat}, У ${r.per100.carbs}, Кл ${r.per100.fiber}</p>` : "";
+    };
+    calc = (f) => {
+      const list = st.items.map((i) => ({ food: i.food, grams: i.grams ?? N.gramsFor(i.food, null), explicit: i.grams != null }));
+      const items = N.composeDish(list, st.mode === "total" ? f.total.value : 0);
+      const { per100, rawWeight } = N.recipePer100(items, 0);
+      return { items, per100, total: rawWeight };
+    };
+    form.name.oninput = () => (st.nameTouched = true);
+    $$("#ctype .chip").forEach((b) => (b.onclick = () => setType(b.dataset.t)));
     $$("#cmode button").forEach((b) => (b.onclick = () => {
-      mode = b.dataset.m; form.dataset.mode = mode;
+      st.mode = b.dataset.m;
       $$("#cmode button").forEach((x) => x.classList.toggle("on", x === b));
-      $("#totalWrap").hidden = mode !== "total";
-      $("#cmodeHint").textContent = mode === "total" ? "Указанные веса считаются пропорциями, ингредиенты без веса делят массу поровну." : "Без веса берётся обычная порция продукта.";
-      upd();
+      $("#totalWrap").hidden = st.mode !== "total";
+      draw();
     }));
-    form.dataset.mode = mode;
-    upd();
+    form.total.oninput = summary;
+    // поиск: показываем найденное; Enter добавляет «огурец 150» с весом
+    form.find.oninput = () => {
+      const v = form.find.value.trim();
+      const hits = v ? N.searchFoods(S.index, N.parseItem(v).name || v, 8).map((h) => h.food).filter((f) => f.kind !== "recipe") : [];
+      $("#cfound").innerHTML = hits.map((f) => `<button type="button" class="chip" data-id="${f.id}">+ ${esc(f.name)}</button>`).join("");
+      $$("#cfound [data-id]").forEach((b) => (b.onclick = () => { const p = N.parseText(S.index, v)[0]; add(S.foods.find((f) => String(f.id) === b.dataset.id), p?.qty != null ? p.grams : null); form.find.value = ""; $("#cfound").innerHTML = ""; }));
+    };
+    form.find.onkeydown = (ev) => {
+      if (ev.key !== "Enter") return;
+      ev.preventDefault();
+      for (const p of N.parseText(S.index, form.find.value)) if (p.food) add(p.food, p.qty != null ? p.grams : null);
+      form.find.value = ""; $("#cfound").innerHTML = "";
+    };
+    setType(st.type);
   });
-  function calc(form, mode = form.dataset.mode) {
-    const parsed = N.parseText(S.index, form.ing.value);
-    const items = N.composeDish(parsed.filter((p) => p.food).map((p) => ({ food: p.food, grams: p.grams, explicit: p.qty != null })), mode === "total" ? form.total.value : 0);
-    const { per100, rawWeight } = N.recipePer100(items, 0);
-    return { items, miss: parsed.filter((p) => !p.food), per100, total: rawWeight };
-  }
 }
 
 // ---------- Продукты и рецепты ----------
@@ -404,6 +468,7 @@ function editFood(f = {}) {
     <p class="small muted" id="scanNote" hidden></p>
     <label class="f">Название<input name="name" required value="${esc(f.name || "")}"></label>
     <label class="f">Другие названия через запятую<input name="aliases" value="${esc((f.aliases || []).join(", "))}"></label>
+    <label class="f">Группа<select name="category"><option value="">—</option>${N.CATEGORIES.map(([k, l]) => `<option value="${k}" ${f.category === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <div class="grid2"><label class="f">Значения указаны<select name="basis"><option value="100">на 100 г</option><option value="portion">на порцию</option></select></label>
     <label class="f" id="bwWrap" hidden>Вес порции, г<input name="basis_g" type="number" step="any" inputmode="decimal"></label></div>
     <div class="grid2">${FIELDS.map(([k, l]) => `<label class="f">${l}<input name="${k}" type="number" step="any" inputmode="decimal" value="${f[k] ?? ""}" ${k === "kcal" ? "required" : ""}></label>`).join("")}</div>
@@ -414,14 +479,14 @@ function editFood(f = {}) {
     if (btn === "del") { if (!confirm("Удалить продукт из общей базы?")) return false; await q(S.sb.from("foods").delete().eq("id", f.id)); }
     else {
       const row = { name: form.name.value.trim(), aliases: form.aliases.value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
-        piece_g: Number(form.piece_g.value) || null, portion_g: Number(form.portion_g.value) || null };
+        piece_g: Number(form.piece_g.value) || null, portion_g: Number(form.portion_g.value) || null, category: form.category.value || null };
       const bg = Number(form.basis_g.value);
       if (form.basis.value === "portion" && !bg) { toast("Укажите вес порции"); return false; }
       const kf = form.basis.value === "portion" ? 100 / bg : 1;
       for (const [k] of FIELDS) row[k] = Math.round((Number(form[k].value) || 0) * kf * 10) / 10;
       if (form.basis.value === "portion" && !row.portion_g) row.portion_g = bg;
-      if (f.id) await q(S.sb.from("foods").update(row).eq("id", f.id));
-      else await q(S.sb.from("foods").insert(row));
+      if (f.id) await foodsWrite(row, (r) => S.sb.from("foods").update(r).eq("id", f.id));
+      else await foodsWrite(row, (r) => S.sb.from("foods").insert(r));
     }
     await refreshFoods();
   }, (form) => {
@@ -480,6 +545,7 @@ function editRecipe(f = {}) {
     <div id="rpv" class="small"></div>
     <div class="grid2"><label class="f">Вес готового блюда, г<input name="cooked" type="number" inputmode="decimal" value="${f.cooked_g ?? ""}" placeholder="если взвешивали"></label>
     <label class="f">Обычная порция, г<input name="portion" type="number" inputmode="decimal" value="${f.portion_g ?? 300}"></label></div>
+    <label class="f">Тип блюда<select name="dish_type">${N.DISH_TYPES.map((d) => `<option value="${d.key}" ${(f.dish_type || "other") === d.key ? "selected" : ""}>${d.label}</option>`).join("")}</select></label>
     <label class="f">Другие названия через запятую<input name="aliases" value="${esc((f.aliases || []).join(", "))}"></label>
     <div class="row">${f.id ? `<button value="del" formnovalidate class="bad">Удалить</button>` : ""}<span class="grow"></span><button value="cancel" formnovalidate>Отмена</button><button class="primary" value="ok">Сохранить</button></div>`,
   async (btn, form) => {
@@ -488,11 +554,11 @@ function editRecipe(f = {}) {
     if (!items.length || items.some((i) => !i.food)) { toast("Не все ингредиенты найдены"); return false; }
     const list = items.map((i) => ({ food: i.food, grams: i.grams }));
     const { per100, rawWeight } = N.recipePer100(list, form.cooked.value);
-    const row = { name: form.name.value.trim(), kind: "recipe", aliases: form.aliases.value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
+    const row = { name: form.name.value.trim(), kind: "recipe", category: "dish", dish_type: form.dish_type.value, aliases: form.aliases.value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
       ingredients: list.map((i) => ({ food_id: i.food.id, name: i.food.name, grams: i.grams })), cooked_g: Number(form.cooked.value) || rawWeight,
       portion_g: Number(form.portion.value) || null, ...per100 };
-    if (f.id) await q(S.sb.from("foods").update(row).eq("id", f.id));
-    else await q(S.sb.from("foods").insert(row));
+    if (f.id) await foodsWrite(row, (r) => S.sb.from("foods").update(r).eq("id", f.id));
+    else await foodsWrite(row, (r) => S.sb.from("foods").insert(r));
     await refreshFoods();
   },
   (form) => {

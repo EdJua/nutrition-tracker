@@ -18,6 +18,8 @@ create table if not exists foods (
   portion_g numeric,
   ingredients jsonb,   -- для рецептов: [{"food_id":1,"name":"...","grams":200}]
   cooked_g numeric,    -- вес готового блюда целиком
+  category text,       -- группа: veg, fruit, grain, meat, fish, egg, dairy, fat, nuts, legume, sweet, drink, dish
+  dish_type text,      -- для сохранённых блюд: salad, garnish, soup, main, porridge, dessert, other
   created_by uuid default auth.uid() references auth.users on delete set null,
   created_at timestamptz not null default now()
 );

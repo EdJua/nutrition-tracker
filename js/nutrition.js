@@ -318,17 +318,64 @@ export const addDays = (iso, n) => {
 };
 
 // «Собрать блюдо»: без общей массы берём веса как есть (у кого веса нет — обычная порция).
-// С общей массой указанные веса — это пропорции, остальным достаётся средняя доля, всё масштабируется до общей массы.
+// С общей массой: вписанный вес — точное количество (масло 10 г), остаток массы делят поровну
+// ингредиенты без веса. Если вес вписан у всех, они пересчитываются пропорционально до общей массы.
 export function composeDish(items, total) {
   const list = items.filter((i) => i.food);
   const t = Number(total) || 0;
   if (!t) return list.map((i) => ({ ...i, grams: Math.round(i.grams) }));
-  const given = list.filter((i) => i.explicit).map((i) => i.grams);
-  const avg = given.length ? given.reduce((a, b) => a + b, 0) / given.length : 100;
-  const w = list.map((i) => (i.explicit ? i.grams : avg));
-  const sum = w.reduce((a, b) => a + b, 0) || 1;
-  const out = list.map((i, k) => ({ ...i, grams: Math.round((w[k] / sum) * t) }));
+  const fixed = list.filter((i) => i.explicit).reduce((a, i) => a + i.grams, 0);
+  const free = list.filter((i) => !i.explicit).length;
+  let out;
+  if (free) {
+    const share = Math.max(t - fixed, 0) / free;
+    out = list.map((i) => ({ ...i, grams: Math.round(i.explicit ? i.grams : share) }));
+  } else {
+    out = list.map((i) => ({ ...i, grams: Math.round((i.grams / (fixed || 1)) * t) }));
+  }
   // поправка округления, чтобы сумма совпала с общей массой
-  if (out.length) { const big = out.reduce((m, x) => (x.grams > m.grams ? x : m)); big.grams += t - out.reduce((a, x) => a + x.grams, 0); }
+  const diff = t - out.reduce((a, x) => a + x.grams, 0);
+  if (out.length && Math.abs(diff) < out.length) { const big = out.reduce((m, x) => (x.grams > m.grams ? x : m)); big.grams += diff; }
+  return out;
+}
+
+// ---------- Группы продуктов и типы блюд ----------
+export const CATEGORIES = [
+  ["veg", "Овощи и зелень"], ["fruit", "Фрукты и ягоды"], ["grain", "Крупы, картофель, хлеб"], ["meat", "Мясо и птица"],
+  ["fish", "Рыба и морепродукты"], ["egg", "Яйца"], ["dairy", "Молочное и сыр"], ["fat", "Масла и соусы"], ["nuts", "Орехи и семена"],
+  ["legume", "Бобовые"], ["sweet", "Сладкое и перекусы"], ["drink", "Напитки"], ["dish", "Готовые блюда"],
+];
+export const DISH_TYPES = [
+  { key: "salad", label: "Салат", groups: ["veg", "legume", "egg", "dairy", "fat", "nuts", "fish", "meat"] },
+  { key: "garnish", label: "Гарнир", groups: ["grain", "veg", "legume", "fat"] },
+  { key: "soup", label: "Первое", groups: ["veg", "meat", "grain", "legume", "fish", "fat", "dairy"] },
+  { key: "main", label: "Второе", groups: ["meat", "fish", "egg", "veg", "fat", "dairy", "grain"] },
+  { key: "porridge", label: "Каша, завтрак", groups: ["grain", "dairy", "fruit", "nuts", "egg", "sweet"] },
+  { key: "dessert", label: "Десерт", groups: ["fruit", "dairy", "sweet", "nuts"] },
+  { key: "other", label: "Другое", groups: null },
+];
+
+// Подсказки ингредиентов: продукты нужных групп, сначала те, что чаще берёте в этот тип блюда
+export function suggestIngredients(foods, typeKey, usage = {}, excludeIds = new Set()) {
+  const t = DISH_TYPES.find((d) => d.key === typeKey) || DISH_TYPES[DISH_TYPES.length - 1];
+  const order = t.groups || CATEGORIES.map(([k]) => k).filter((k) => k !== "dish");
+  return foods
+    .filter((f) => f.kind !== "recipe" && !excludeIds.has(f.id) && (order.includes(f.category) || (usage[f.id] || 0) > 0))
+    .sort((a, b) => (usage[b.id] || 0) - (usage[a.id] || 0) || order.indexOf(a.category) - order.indexOf(b.category) || a.name.localeCompare(b.name, "ru"));
+}
+
+// Частота ингредиентов в сохранённых блюдах каждого типа
+export function dishUsage(foods, local = {}) {
+  const byName = new Map(foods.map((f) => [norm(f.name), f.id]));
+  const out = {};
+  for (const r of foods) {
+    if (r.kind !== "recipe" || !r.dish_type || !Array.isArray(r.ingredients)) continue;
+    const u = (out[r.dish_type] ||= {});
+    for (const i of r.ingredients) {
+      const id = i.food_id ?? byName.get(norm(i.name));
+      if (id != null) u[id] = (u[id] || 0) + 1;
+    }
+  }
+  for (const [type, m] of Object.entries(local)) for (const [id, n] of Object.entries(m)) (out[type] ||= {})[id] = (out[type][id] || 0) + n;
   return out;
 }
