@@ -2,7 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import * as N from "./nutrition.js";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1645";
+const APP_VERSION = "2026-12-23.1650";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -363,7 +363,8 @@ function composeDish() {
     <div id="citems"></div>
     <input name="find" placeholder="Найти продукт или написать «огурец 150»" autocomplete="off" style="margin:4px 0 6px">
     <div class="chips wrap" id="cfound" style="flex-wrap:wrap"></div>
-    <h3 style="margin-top:6px">Добавить</h3>
+    <button type="button" id="ctoggle" style="all:unset;display:flex;width:100%;justify-content:space-between;align-items:center;cursor:pointer;margin-top:6px" aria-expanded="false">
+      <h3 style="margin:0">Добавить</h3><span id="ccaret" class="muted" style="font-size:18px;padding:4px 8px"></span></button>
     <div class="chips wrap" id="csug" style="flex-wrap:wrap"></div>
     <div class="seg" id="cmode" style="margin-top:10px"><button type="button" data-m="each" class="on">Вес каждого</button><button type="button" data-m="total">Общая масса</button></div>
     <label class="f" id="totalWrap" hidden>Общая масса блюда, г<input name="total" type="number" inputmode="decimal" placeholder="например 600"></label>
@@ -409,6 +410,35 @@ function composeDish() {
       st.items.push({ food, grams });
       draw();
     };
+    // Подсказки: первые 3 ряда — по частоте, остальное под катом, по алфавиту.
+    const chip = (f) => `<button type="button" class="chip" data-id="${f.id}">${esc(f.name)}</button>`;
+    const drawSug = (sug) => {
+      const box = $("#csug");
+      if (!box.offsetParent) { requestAnimationFrame(() => drawSug(sug)); return; } // окно ещё не показано
+      const rows = () => new Set([...box.children].map((c) => c.offsetTop)).size;
+      // сколько подсказок влезает в 3 ряда вместе с кнопкой «ещё»
+      let k = sug.length;
+      box.innerHTML = sug.map(chip).join("");
+      if (rows() > 3) {
+        k = 0;
+        for (let n = 1; n <= sug.length; n++) {
+          box.innerHTML = sug.slice(0, n).map(chip).join("") + `<button type="button" class="chip">ещё 000…</button>`;
+          if (rows() > 3) break;
+          k = n;
+        }
+      }
+      const rest = sug.slice(k).sort((x, y) => x.name.localeCompare(y.name, "ru"));
+      const open = st.showAll && rest.length > 0;
+      box.innerHTML = sug.slice(0, k).map(chip).join("") +
+        (open ? `<div style="flex-basis:100%;height:0;border-top:1px solid var(--line);margin:4px 0"></div>` + rest.map(chip).join("") : "") +
+        (rest.length ? `<button type="button" class="chip" id="cmore">${open ? "свернуть" : `ещё ${rest.length}…`}</button>` : "");
+      $$("#csug [data-id]").forEach((el) => (el.onclick = () => add(S.foods.find((f) => String(f.id) === el.dataset.id))));
+      const toggle = () => { st.showAll = !st.showAll; drawSug(sug); };
+      if ($("#cmore")) $("#cmore").onclick = toggle;
+      $("#ctoggle").onclick = rest.length ? toggle : null;
+      $("#ctoggle").setAttribute("aria-expanded", open ? "true" : "false");
+      $("#ccaret").textContent = rest.length ? (open ? "⌃" : "⌄") : "";
+    };
     const draw = () => {
       $("#citems").innerHTML = st.items.length ? st.items.map((it, k) => `<div class="pv"><div class="nm">${esc(it.food.name)}</div>
         <input type="number" inputmode="decimal" data-k="${k}" value="${it.grams ?? ""}" placeholder="${st.mode === "total" ? "поровну" : r0(N.gramsFor(it.food, null)) + " г"}" aria-label="Граммы">
@@ -418,11 +448,7 @@ function composeDish() {
       $$("#citems [data-rm]").forEach((b) => (b.onclick = () => { st.items.splice(Number(b.dataset.rm), 1); draw(); }));
       const ex = new Set(st.items.map((i) => i.food.id));
       const sug = N.suggestIngredients(S.foods, st.type, usage[st.type] || {}, ex);
-      const shown = st.showAll ? sug : sug.slice(0, 24);
-      $("#csug").innerHTML = shown.map((f) => `<button type="button" class="chip" data-id="${f.id}">${esc(f.name)}</button>`).join("") +
-        (sug.length > shown.length ? `<button type="button" class="chip" id="cmore">ещё ${sug.length - shown.length}…</button>` : "");
-      $$("#csug [data-id]").forEach((b) => (b.onclick = () => add(S.foods.find((f) => String(f.id) === b.dataset.id))));
-      if ($("#cmore")) $("#cmore").onclick = () => { st.showAll = true; draw(); };
+      drawSug(sug);
       $("#cmodeHint").textContent = st.mode === "total" ? "Вписанный вес — точное количество (например, масло 10 г). Остальное делят поровну ингредиенты без веса. Если вес вписан у всех — пересчёт пропорционально." : "Без веса берётся обычная порция продукта.";
       summary();
     };
