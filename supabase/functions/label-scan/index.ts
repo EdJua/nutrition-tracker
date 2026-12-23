@@ -33,10 +33,26 @@ const SYSTEM = `Ты читаешь фото упаковки продукта �
 Энергию бери в ккал, не в кДж. Углеводы — общие углеводы с этикетки. Если показателя нет на этикетке, ставь null.
 Если на фото нет таблицы пищевой ценности, ставь found=false.`;
 
+function isSignedIn(req: Request): boolean {
+  const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const part = token.split(".")[1];
+  if (!part) return false;
+  try {
+    const payload = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    return payload.role === "authenticated" && typeof payload.sub === "string" && payload.sub.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  // verify_jwt пропускает и публичный anon-ключ старого формата, поэтому проверяем, что вызывает вошедший пользователь
+  if (!isSignedIn(req)) return json({ error: "Нужно войти в аккаунт" }, 401);
   try {
-    const { image, mediaType } = await req.json();
+    const body = await req.json();
+    const image = body.image;
+    const mediaType = body.mediaType || body.mime || "image/jpeg";
     if (typeof image !== "string" || image.length < 100) return json({ error: "Нет фото" }, 400);
     if (image.length > 6_000_000) return json({ error: "Фото слишком большое" }, 413);
 
