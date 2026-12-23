@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.205045";
+import * as N from "./nutrition.js?v=2026-12-23.210334";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.205045";
+const APP_VERSION = "2026-12-23.210334";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -10,6 +10,18 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const r1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
 const r0 = (v) => Math.round(Number(v) || 0);
 const app = $("#app");
+
+// ---------- Иконки: один линейный набор ----------
+const ICONS = {
+  camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  left: '<path d="M15 6l-6 6 6 6"/>', right: '<path d="M9 6l6 6-6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>', up: '<path d="M6 15l6-6 6 6"/>',
+};
+const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 
 // ---------- Плавные раскрытия ----------
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -316,7 +328,7 @@ function nutrientInfo(key, tot, burned) {
     <span class="num">${fmt(o.v)} ${n.unit}</span><span class="pct num muted">${total ? r0((o.v / total) * 100) : 0}%</span>
     <div class="sbar"><div style="width:${total ? (o.v / list[0].v) * 100 : 0}%;background:${n.color}"></div></div></div>`).join("");
   infoSheet(`<div class="row between"><h2 style="margin:0">${n.label}</h2><span class="num"><b>${st.eaten}</b> / ${st.target} ${n.unit}</span></div>
-    <p class="small muted" style="margin:2px 0 10px">${dayLabel(S.day)}${key === "kcal" && burned ? `, с учётом активности +${r0(burned)}` : ""}</p>
+    <p class="small muted" style="margin:4px 0 12px">${dayLabel(S.day)}${key === "kcal" && burned ? `, с учётом активности +${r0(burned)}` : ""}</p>
     ${rows ? `<h3>Откуда</h3>${rows}` : `<p class="muted">За этот день ещё ничего не дало ${lbl === "калории" ? "калорий" : "этот показатель"}.</p>`}
     <h3>Комментарии</h3>${notes.map((t) => `<p class="note">${esc(t)}</p>`).join("")}`);
 }
@@ -367,27 +379,27 @@ async function renderToday() {
 
   app.innerHTML = `
     <div class="dayhead">
-      <button class="icon" id="prev" aria-label="Предыдущий день">‹</button>
+      <button class="icon" id="prev" aria-label="Предыдущий день">${icon("left")}</button>
       <div class="center"><h1>${dayLabel(S.day)}</h1><div class="who">${esc(S.profile.name || "")}</div></div>
-      <button class="icon" id="next" aria-label="Следующий день" ${S.day >= N.isoDay() ? "disabled style=opacity:.25" : ""}>›</button>
+      <button class="icon" id="next" aria-label="Следующий день" ${S.day >= N.isoDay() ? "disabled style=opacity:.25" : ""}>${icon("right")}</button>
     </div>
     <section class="card" id="tbars">${barsHTML(tot, S.targets, burned)}</section>
     <section class="card" id="add">
-      <div class="row between" style="margin-bottom:8px"><h2 style="margin:0">Записать еду</h2><button type="button" class="cam" id="cam" aria-label="Добавить продукт по фото этикетки">📷</button></div>
+      <div class="row between" style="margin-bottom:8px"><h2 style="margin:0">Записать еду</h2><button type="button" class="cam" id="cam" aria-label="Добавить продукт по фото этикетки">${icon("camera")}</button></div>
       <div class="chips" id="meals">${N.MEALS.map((m) => `<button class="chip ${m === S.meal ? "on" : ""}" data-m="${m}">${m}</button>`).join("")}</div>
       <div id="rows">${rowsHTML()}</div>
-      <div class="row addbtns"><button type="button" id="more">＋ Ещё</button><button type="button" id="newfood">Добавить</button><button type="button" id="compose">Собрать блюдо</button></div>
+      <div class="row addbtns"><button type="button" id="newfood">${icon("plus")}Новый продукт</button><button type="button" id="compose">${icon("layers")}Собрать блюдо</button></div>
       <div id="freqbox">${freqHTML()}</div>
-      <button class="primary wide" id="save" disabled style="min-height:46px;margin-top:12px">Записать</button>
+      <button class="primary wide" id="save" disabled style="margin-top:12px">Записать</button>
     </section>
     ${sugg.length ? `<section class="card"><h2>Чем добрать норму</h2>${sugg.map((s) => `<div class="ent"><span class="nm">${esc(s.food.name)} <span class="g">${s.grams} г</span></span><span class="small muted">${r0(s.n.kcal)} ккал · Б ${r0(s.n.protein)} · Кл ${r1(s.n.fiber)}</span></div>`).join("")}</section>` : ""}
     <section class="card">
       <div class="row between"><h2 style="margin:0">Дневник</h2>${S.entries.length ? `<span class="num">${r0(tot.kcal)} ккал</span>` : ""}</div>
-      ${S.entries.length ? `<div class="bju small muted" style="margin:2px 0 6px">${bju(tot)}</div>` : ""}
+      ${S.entries.length ? `<div class="bju small muted" style="margin:4px 0 8px">${bju(tot)}</div>` : ""}
       ${byMeal.length ? byMeal.map(({ m, rows }) => { const t = N.sumRows(rows); return `<details class="meal" data-m="${m}" ${S.openMeals.has(m) ? "open" : ""}><summary><span class="mname">${m}<span class="bju small muted">${bju(t)}</span></span><span class="num">${r0(t.kcal)} ккал</span></summary>
-        ${rows.map((e) => `<div class="ent" data-id="${e.id}"><span class="nm">${esc(e.name)} <span class="g">${r0(e.grams)} г</span><span class="bju small muted">${bju(e)}</span></span><span class="k">${r0(e.kcal)}</span><button class="icon" data-del="${e.id}" aria-label="Удалить ${esc(e.name)}">×</button></div>`).join("")}</details>`; }).join("")
+        ${rows.map((e) => `<div class="ent" data-id="${e.id}"><span class="nm">${esc(e.name)} <span class="g">${r0(e.grams)} г</span><span class="bju small muted">${bju(e)}</span></span><span class="k">${r0(e.kcal)}</span><button class="icon" data-del="${e.id}" aria-label="Удалить ${esc(e.name)}">${icon("x")}</button></div>`).join("")}</details>`; }).join("")
       : `<p class="muted">Пока пусто. Напишите, что съели, в поле выше.</p>`}
-      ${S.acts.length ? `<h3><span>Активность</span></h3>${S.acts.map((a) => `<div class="ent"><span class="nm">${esc(a.kind)} <span class="g">${r0(a.minutes)} мин</span></span><span class="k good">−${r0(a.kcal)}</span><button class="icon" data-adel="${a.id}" aria-label="Удалить">×</button></div>`).join("")}` : ""}
+      ${S.acts.length ? `<h3><span>Активность</span></h3>${S.acts.map((a) => `<div class="ent"><span class="nm">${esc(a.kind)} <span class="g">${r0(a.minutes)} мин</span></span><span class="k good">−${r0(a.kcal)}</span><button class="icon" data-adel="${a.id}" aria-label="Удалить">${icon("x")}</button></div>`).join("")}` : ""}
     </section>`;
 
   $$("#tbars .bar").forEach((el) => {
@@ -402,7 +414,6 @@ async function renderToday() {
   }));
   bindFreq();
   $("#save").onclick = saveDraft;
-  $("#more").onclick = () => addRow();
   $("#newfood").onclick = () => editFood({}, { onSaved: (name) => addToDraft(name) });
   $("#compose").onclick = () => composeDish();
   $("#cam").onclick = () => photoToDraft();
@@ -484,15 +495,34 @@ function exactRow(r) {
 }
 const rowKcal = (r) => (r.food && r.grams > 0 ? N.nutrientsFor(r.food, r.grams).kcal : 0);
 
-function rowsHTML() {
-  if (!S.rows.length) S.rows.push(newRow());
-  return `<div class="frow frh"><span>Продукт</span><span class="right">Вес, г</span><span class="right">ккал</span><span></span></div>` +
-    S.rows.map((r) => `<div class="frow${r.flash ? " flash" : ""}" data-k="${r.k}">
-      <input class="ft" value="${esc(r.text)}" placeholder="например, гречка 150" autocomplete="off" autocapitalize="off" enterkeyhint="next" aria-label="Продукт">
-      <input class="fg" type="number" inputmode="decimal" value="${r.grams ?? ""}" placeholder="г" aria-label="Граммы">
+// Одна пустая строка всегда последняя; новая появляется, когда в последней выбран продукт.
+function normRows() {
+  const last = S.rows.at(-1);
+  S.rows = S.rows.filter((r) => r.text.trim() || r === last || r.k === S.activeRow);
+  const tail = S.rows.at(-1);
+  if (!tail || (tail.text.trim() && tail.food)) S.rows.push(newRow());
+}
+function rowHTML(r) {
+  const empty = r === S.rows.at(-1) && !r.text.trim();
+  return `<div class="frow${r.flash ? " flash" : ""}${empty ? " empty" : ""}" data-k="${r.k}">
+      <input class="ft" value="${esc(r.text)}" placeholder="${empty && S.rows.length > 1 ? "ещё продукт" : "например, гречка 150"}" autocomplete="off" autocapitalize="off" enterkeyhint="next" aria-label="Продукт">
+      <input class="fg" type="number" inputmode="decimal" enterkeyhint="next" value="${r.grams ?? ""}" placeholder="г" aria-label="Граммы">
       <span class="fk num right">${r.food ? r0(rowKcal(r)) : ""}</span>
-      <button type="button" class="icon fx" aria-label="Убрать строку">×</button>
-      <div class="fm">${matchHTML(r)}</div></div>`).join("");
+      <button type="button" class="icon fx" aria-label="Убрать строку">${icon("x")}</button>
+      <div class="fm">${matchHTML(r)}</div></div>`;
+}
+function rowsHTML() {
+  normRows();
+  return `<div class="frow frh"><span>Продукт</span><span class="right">Вес, г</span><span class="right">ккал</span><span></span></div>` + S.rows.map(rowHTML).join("");
+}
+// дописать пустую строку, не перерисовывая остальные (фокус и клавиатура остаются)
+function ensureTail() {
+  const tail = S.rows.at(-1);
+  if (tail && !(tail.text.trim() && tail.food)) return;
+  const r = newRow(); S.rows.push(r);
+  $("#rows")?.insertAdjacentHTML("beforeend", rowHTML(r));
+  $$("#rows .frow.empty").forEach((el) => el.dataset.k !== String(r.k) && el.classList.remove("empty"));
+  bindRows();
 }
 function matchHTML(r) {
   if (!r.text.trim()) return "";
@@ -523,6 +553,7 @@ function refreshRow(r) {
   const fg = $(".fg", el);
   if (document.activeElement !== fg) fg.value = r.grams ?? "";
   $(".fk", el).textContent = r.food ? r0(rowKcal(r)) : "";
+  el.classList.toggle("empty", r === S.rows.at(-1) && !r.text.trim());
   const fm = $(".fm", el), had = !!$(".dd", fm);
   fm.innerHTML = matchHTML(r);
   if (!had && $(".dd", fm) && !still()) $(".dd", fm).classList.add("dd-in");
@@ -536,7 +567,7 @@ function bindMatch(el, r) {
       if (b.dataset.new) return editFood({ name: cap(r.name || r.text.trim()) }, { onSaved: (name) => { r.text = name + (r.gManual || !r.grams ? "" : " " + r.grams); r.picked = false; parseRow(r); saveRows(); drawRows(); } });
       r.food = S.foods.find((f) => String(f.id) === b.dataset.pick); r.picked = true;
       if (!r.gManual) { const p = N.parseText(S.index, r.text)[0]; r.grams = Math.round(N.gramsFor(r.food, p?.qty, p?.unit)); }
-      saveRows(); refreshRow(r);
+      saveRows(); refreshRow(r); ensureTail();
       $(".fg", el)?.focus(); // дальше вес
     };
   });
@@ -564,8 +595,16 @@ function bindRows() {
     ft.onblur = () => {
       if (splitRow(r)) { S.rows.forEach(tidyRow); saveRows(); drawRows(); return; }
       if (tidyRow(r)) { ft.value = r.text; saveRows(); }
+      if (r.food) ensureTail();
       // список прячем после того, как сработает нажатие, иначе кнопки ниже «уезжают» из-под пальца
       setTimeout(() => { if (S.activeRow === r.k && document.activeElement !== ft) { S.ftFocus = false; refreshRow(r); } }, 250);
+    };
+    fg.onkeydown = (ev) => {
+      if (ev.key !== "Enter") return;
+      ev.preventDefault();
+      ensureTail();
+      const i = S.rows.indexOf(r), next = S.rows[i + 1];
+      if (next) $(`.frow[data-k="${next.k}"] .ft`)?.focus();
     };
     fg.oninput = () => { r.grams = Number(fg.value) || 0; r.gManual = fg.value !== ""; if (!r.gManual) parseRow(r); saveRows(); refreshRow(r); };
     $(".fx", el).onclick = () => { S.rows = S.rows.filter((x) => x !== r); saveRows(); drawRows(); };
@@ -685,14 +724,14 @@ function composeDish(opts = {}) {
     <label class="f">Название<input name="name" required value="${esc(rec?.name || "")}" placeholder="${rec ? "например, плов домашний" : ""}"></label>
     <div class="chips wrap" id="ctype" style="flex-wrap:wrap">${N.DISH_TYPES.map((d) => `<button type="button" class="chip" data-t="${d.key}">${d.label}</button>`).join("")}</div>
     ${lost.length ? `<p class="small bad">Нет в базе, уберите или добавьте заново: ${lost.map(esc).join(", ")}</p>` : ""}
-    <h3 style="margin:10px 0 0">Ингредиенты${rec ? ", вес сырых продуктов" : ""}</h3>
+    <h3 style="margin:12px 0 0">Ингредиенты${rec ? ", вес сырых продуктов" : ""}</h3>
     <div id="citems"></div>
     <input name="find" placeholder="Найти продукт или написать «огурец 150»" autocomplete="off" style="margin:4px 0 6px">
     <div class="chips wrap" id="cfound" style="flex-wrap:wrap"></div>
     <button type="button" id="ctoggle" style="all:unset;display:flex;width:100%;justify-content:space-between;align-items:center;cursor:pointer;margin-top:6px" aria-expanded="false">
       <h3 style="margin:0">Добавить</h3><span id="ccaret" class="muted" style="font-size:18px;padding:4px 8px"></span></button>
     <div class="chips wrap" id="csug" style="flex-wrap:wrap"></div>
-    <div class="seg" id="cmode" style="margin-top:10px"><button type="button" data-m="each" class="on">Вес каждого</button><button type="button" data-m="total">Общая масса</button></div>
+    <div class="seg" id="cmode" style="margin-top:12px"><button type="button" data-m="each" class="on">Вес каждого</button><button type="button" data-m="total">Общая масса</button></div>
     <label class="f" id="totalWrap" hidden>Общая масса блюда, г<input name="total" type="number" inputmode="decimal" placeholder="например 600"></label>
     <p class="small muted" id="cmodeHint"></p>
     ${rec ? `<div class="grid2"><label class="f">Вес готового блюда, г<input name="cooked" type="number" inputmode="decimal" value="${rec.cooked_g ?? ""}" placeholder="если взвешивали"></label>
@@ -784,12 +823,12 @@ function composeDish(opts = {}) {
       if ($("#cmore")) $("#cmore").onclick = toggle;
       $("#ctoggle").onclick = rest.length ? toggle : null;
       $("#ctoggle").setAttribute("aria-expanded", open ? "true" : "false");
-      $("#ccaret").textContent = rest.length ? (open ? "⌃" : "⌄") : "";
+      $("#ccaret").innerHTML = rest.length ? icon(open ? "up" : "down") : "";
     };
     const draw = () => {
       $("#citems").innerHTML = st.items.length ? st.items.map((it, k) => `<div class="pv"><div class="nm">${esc(it.food.name)}</div>
         <input type="number" inputmode="decimal" data-k="${k}" value="${it.grams ?? ""}" placeholder="${st.mode === "total" ? "поровну" : r0(N.gramsFor(it.food, null)) + " г"}" aria-label="Граммы">
-        <button type="button" class="icon" data-rm="${k}" aria-label="Убрать ${esc(it.food.name)}">×</button></div>`).join("")
+        <button type="button" class="icon" data-rm="${k}" aria-label="Убрать ${esc(it.food.name)}">${icon("x")}</button></div>`).join("")
         : `<p class="small muted">Нажимайте на продукты ниже, чтобы добавить их в блюдо.</p>`;
       $$("#citems input").forEach((inp) => (inp.oninput = () => { st.items[inp.dataset.k].grams = inp.value === "" ? null : Number(inp.value); summary(); }));
       $$("#citems [data-rm]").forEach((b) => (b.onclick = () => { st.items.splice(Number(b.dataset.rm), 1); draw(); }));
@@ -905,8 +944,8 @@ function editFood(f = {}, opts = {}) {
   if (f.kind === "recipe") return editRecipe(f);
   modal(`<h2>${f.id ? "Продукт" : "Новый продукт"}</h2>
     <label class="f">Название<input name="name" required value="${esc(f.name || "")}" placeholder="например, ленивые голубцы со свининой"></label>
-    <div class="row fillbtns"><label class="btn center">📷 По фото<input type="file" name="photo" accept="image/*" hidden></label>
-      <button type="button" id="websearch">🔎 Найти в сети</button></div>
+    <div class="row fillbtns"><label class="btn center">${icon("camera")}По фото<input type="file" name="photo" accept="image/*" hidden></label>
+      <button type="button" id="websearch">${icon("search")}Найти в сети</button></div>
     <p class="small muted" id="scanNote" hidden></p>
     <label class="f">Другие названия через запятую<input name="aliases" value="${esc((f.aliases || []).join(", "))}"></label>
     <div class="f"><span>Подходит для</span><div class="chips" style="flex-wrap:wrap;margin-top:4px">${N.MEALS.map((m) => `<label class="chip chk"><input type="checkbox" name="meal_${m}" ${(f.meals || []).includes(m) ? "checked" : ""}>${m}</label>`).join("")}</div>
@@ -1076,7 +1115,7 @@ async function renderStats() {
   const actMin = acts.reduce((s, a) => s + Number(a.minutes || 0), 0), actK = acts.reduce((s, a) => s + Number(a.kcal || 0), 0);
   const kcalSrc = N.topSources(entries, "kcal", 5);
 
-  app.innerHTML = `<h1 style="margin-bottom:10px">Анализ</h1>
+  app.innerHTML = `<h1 style="margin-bottom:12px">Анализ</h1>
     <div class="seg">${[[7, "Неделя"], [30, "Месяц"], [90, "3 месяца"]].map(([p, l]) => `<button data-p="${p}" class="${p === S.period ? "on" : ""}">${l}</button>`).join("")}</div>
     <section class="card"><h2>Рекомендации</h2>${recs.map((r) => `<div class="rec ${r.level}">${esc(r.text)}</div>`).join("")}</section>
     <section class="card"><h2>Калории по дням</h2>${kcalChart(days, S.targets.kcal)}<div class="tip" id="tip1">Нажмите на столбик, чтобы увидеть число</div></section>
@@ -1132,7 +1171,7 @@ function girthHTML(all, ov) {
   return `<section class="card"><h2>Обхваты, см</h2>${have.map(([k, l, g]) => {
     const pts = all[k], goal = g ? ov[g] : null, last = pts.at(-1)[k];
     const head = `<div class="row between" style="margin-top:8px"><b>${l}</b><span class="small muted">${pts.length >= 2 ? `${pts[0][k]} → ${last}` : `сейчас ${last}`}${goal ? `, цель ${goal}` : ""}</span></div>`;
-    return head + (pts.length >= 2 ? seriesChart(pts, k, "см", goal, l) : `<p class="small muted" style="margin:2px 0 6px">График появится после второго замера.</p>`);
+    return head + (pts.length >= 2 ? seriesChart(pts, k, "см", goal, l) : `<p class="small muted" style="margin:4px 0 8px">График появится после второго замера.</p>`);
   }).join("")}<div class="tip"></div></section>`;
 }
 function seriesChart(ws, key, unit, target, label) {
@@ -1165,7 +1204,7 @@ async function renderBody() {
   const ov = S.profile.overrides || {};
   const goalRows = [["waist", "Талия", ov.goal_waist], ["hips", "Бёдра", ov.goal_hips]].filter(([, , g]) => g).map(([k, l, g]) => {
     const vals = ms.filter((m) => m[k] != null).reverse();
-    if (!vals.length) return `<div class="row between small" style="margin-top:10px"><span>${l}: цель ${g} см</span><span class="muted">нет замеров</span></div>`;
+    if (!vals.length) return `<div class="row between small" style="margin-top:12px"><span>${l}: цель ${g} см</span><span class="muted">нет замеров</span></div>`;
     const s0 = Number(vals[0][k]), c = Number(vals[vals.length - 1][k]);
     const done = s0 === g ? 1 : Math.max(0, Math.min(1, (s0 - c) / (s0 - g)));
     return `<div class="row between small" style="margin-top:12px"><span><b>${l}</b> ${s0} → ${c} см, цель ${g}</span><span>${c - g > 0 ? "ещё " + r1(c - g) + " см" : "цель достигнута"}</span></div>
@@ -1186,7 +1225,7 @@ async function renderBody() {
   }
   const MF = [["weight", "Вес, кг"], ["waist", "Талия, см"], ["chest", "Грудь, см"], ["hips", "Бёдра, см"], ["thigh", "Бедро, см"], ["arm", "Рука, см"]];
   const hist = ms.slice(0, 12);
-  app.innerHTML = `<h1 style="margin-bottom:10px">Тело и активность</h1>
+  app.innerHTML = `<h1 style="margin-bottom:12px">Тело и активность</h1>
     <section class="card"><h2>Прогресс</h2>
       <div class="kpis"><div><div class="l">старт</div><div class="v">${start ?? "—"}</div></div><div><div class="l">сейчас</div><div class="v">${cur ?? "—"}</div></div><div><div class="l">цель</div><div class="v">${tgt ?? "—"}</div></div></div>
       ${prog}${rate != null && ws.length >= 3 ? `<p class="small muted">Темп: ${rate > 0 ? "+" : ""}${r1(rate * 100) / 100} кг в неделю</p>` : ""}${goalRows}
@@ -1244,16 +1283,16 @@ function renderBase() {
     const known = new Set(N.CATEGORIES.map(([k]) => k));
     groups.push(["none", "Без группы", S.foods.filter((f) => f.kind !== "recipe" && !known.has(f.category))]);
     listHTML = groups.filter(([, , items]) => items.length).map(([k, l, items]) => `<details data-g="${k}" ${baseUI.open.has(k) ? "open" : ""}>
-      <summary class="row between" style="padding:10px 0;cursor:pointer;font-weight:600"><span>${l}</span><span class="muted small">${items.length}</span></summary>
+      <summary class="row between" style="padding:12px 0;cursor:pointer;font-weight:600"><span>${l}</span><span class="muted small">${items.length}</span></summary>
       ${items.sort(byName).map(foodRow).join("")}</details>`).join("");
   }
   const n = baseUI.picked.size;
-  app.innerHTML = `<h1 style="margin-bottom:10px">База</h1>
+  app.innerHTML = `<h1 style="margin-bottom:12px">База</h1>
     <section class="card">
       <div class="row" style="margin-bottom:8px"><input id="sq" type="search" placeholder="Поиск: ${S.foods.length} продуктов и рецептов" value="${esc(baseQuery)}"></div>
       <div class="row" style="margin-bottom:6px">${baseUI.select
         ? `<button class="grow" id="bcancel">Готово</button><button class="grow bad" id="bdel" ${n ? "" : "disabled"}>Удалить${n ? " (" + n + ")" : ""}</button>`
-        : `<button class="grow" id="nf">+ Продукт</button><button class="grow" id="nr">+ Рецепт</button><button id="bsel">Выбрать</button>`}</div>
+        : `<button class="grow" id="nf">${icon("plus")}Продукт</button><button class="grow" id="nr">${icon("plus")}Рецепт</button><button id="bsel">Выбрать</button>`}</div>
       ${baseUI.select ? `<p class="small muted" style="margin:4px 0">Отметьте продукты, которые хотите убрать из общей базы. Записи в дневниках останутся.</p>` : ""}
       <div id="fl">${listHTML}</div>
     </section>
@@ -1301,7 +1340,7 @@ function renderProfile(first) {
   const ov = p.overrides || {};
   $("#tabs").hidden = first;
   const auto = N.computeTargets({ ...p, overrides: {} }, S.weight);
-  app.innerHTML = `<h1 style="margin-bottom:10px">${first ? "Знакомство" : "Параметры"}</h1>
+  app.innerHTML = `<h1 style="margin-bottom:12px">${first ? "Знакомство" : "Параметры"}</h1>
     <form id="pf" class="card">
       <label class="f">Имя<input name="name" required value="${esc(p.name || "")}"></label>
       <div class="grid2"><label class="f">Пол<select name="sex"><option value="m" ${p.sex !== "f" ? "selected" : ""}>Мужской</option><option value="f" ${p.sex === "f" ? "selected" : ""}>Женский</option></select></label>
