@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1714";
+import * as N from "./nutrition.js?v=2026-12-23.1737";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1714";
+const APP_VERSION = "2026-12-23.1737";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -14,7 +14,7 @@ const app = $("#app");
 const S = {
   sb: null, user: null, profile: null, targets: null, weight: null,
   foods: [], index: [], day: N.isoDay(), tab: "today", entries: [], acts: [], freq: [],
-  meal: N.mealByHour(new Date().getHours()), draft: localStorage.getItem("draft") || "", parsed: [], period: 7,
+  meal: N.mealByHour(new Date().getHours()), draft: localStorage.getItem("draft") || "", parsed: [], period: 7, openMeals: new Set(),
 };
 
 function toast(msg) {
@@ -237,8 +237,8 @@ async function renderToday() {
     ${sugg.length ? `<section class="card"><h2>Чем добрать норму</h2>${sugg.map((s) => `<div class="ent"><span class="nm">${esc(s.food.name)} <span class="g">${s.grams} г</span></span><span class="small muted">${r0(s.n.kcal)} ккал · Б ${r0(s.n.protein)} · Кл ${r1(s.n.fiber)}</span></div>`).join("")}</section>` : ""}
     <section class="card">
       <h2>Дневник</h2>
-      ${byMeal.length ? byMeal.map(({ m, rows }) => `<div class="meal"><h3><span>${m}</span><span class="num">${r0(N.sumRows(rows).kcal)} ккал</span></h3>
-        ${rows.map((e) => `<div class="ent" data-id="${e.id}"><span class="nm">${esc(e.name)} <span class="g">${r0(e.grams)} г</span></span><span class="k">${r0(e.kcal)}</span><button class="icon" data-del="${e.id}" aria-label="Удалить ${esc(e.name)}">×</button></div>`).join("")}</div>`).join("")
+      ${byMeal.length ? byMeal.map(({ m, rows }) => `<details class="meal" data-m="${m}" ${S.openMeals.has(m) ? "open" : ""}><summary><span>${m}</span><span class="num">${r0(N.sumRows(rows).kcal)} ккал</span></summary>
+        ${rows.map((e) => `<div class="ent" data-id="${e.id}"><span class="nm">${esc(e.name)} <span class="g">${r0(e.grams)} г</span></span><span class="k">${r0(e.kcal)}</span><button class="icon" data-del="${e.id}" aria-label="Удалить ${esc(e.name)}">×</button></div>`).join("")}</details>`).join("")
       : `<p class="muted">Пока пусто. Напишите, что съели, в поле выше.</p>`}
       ${S.acts.length ? `<h3><span>Активность</span></h3>${S.acts.map((a) => `<div class="ent"><span class="nm">${esc(a.kind)} <span class="g">${r0(a.minutes)} мин</span></span><span class="k good">−${r0(a.kcal)}</span><button class="icon" data-adel="${a.id}" aria-label="Удалить">×</button></div>`).join("")}` : ""}
     </section>`;
@@ -255,17 +255,33 @@ async function renderToday() {
   }));
   $("#save").onclick = saveDraft;
   $("#compose").onclick = () => composeDish();
-  $$("[data-del]").forEach((b) => (b.onclick = async (ev) => { ev.stopPropagation(); await q(S.sb.from("entries").delete().eq("id", b.dataset.del)); renderToday(); }));
-  $$("[data-adel]").forEach((b) => (b.onclick = async () => { await q(S.sb.from("activities").delete().eq("id", b.dataset.adel)); renderToday(); }));
+  $$("details.meal").forEach((d) => (d.ontoggle = () => (d.open ? S.openMeals.add(d.dataset.m) : S.openMeals.delete(d.dataset.m))));
+  $$("[data-del]").forEach((b) => (b.onclick = async (ev) => {
+    ev.stopPropagation();
+    const e = S.entries.find((x) => String(x.id) === b.dataset.del);
+    if (!pastOk() || !confirm(`Удалить «${e?.name || "запись"}»${e ? ", " + r0(e.grams) + " г" : ""}?`)) return;
+    await q(S.sb.from("entries").delete().eq("id", b.dataset.del)); renderToday();
+  }));
+  $$("[data-adel]").forEach((b) => (b.onclick = async () => {
+    if (!pastOk() || !confirm("Удалить тренировку?")) return;
+    await q(S.sb.from("activities").delete().eq("id", b.dataset.adel)); renderToday();
+  }));
   $$(".ent[data-id]").forEach((el) => (el.onclick = () => editEntry(S.entries.find((e) => String(e.id) === el.dataset.id))));
   reparse();
+}
+
+// Правка прошедшего дня — только после подтверждения
+function pastOk() {
+  if (S.day >= N.isoDay()) return true;
+  const d = new Date(S.day + "T12:00:00").toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+  return confirm(`Это прошедший день (${d}). Точно внести изменения?`);
 }
 
 function reparse() {
   S.parsed = N.parseText(S.index, S.draft);
   const pv = $("#pv");
   if (!pv) return;
-  pv.innerHTML = S.parsed.map((p, i) => p.food
+  pv.innerHTML = (S.parsed.some((p) => p.food) ? `<div class="pv pvh"><span>Продукт</span><span class="right">Вес, г</span><span class="right">ккал</span></div>` : "") + S.parsed.map((p, i) => p.food
     ? `<div class="pv"><div class="nm"><select data-i="${i}" aria-label="Продукт">${p.alts.map((f) => `<option value="${f.id}" ${f.id === p.food.id ? "selected" : ""}>${esc(f.name)}${f.kind === "recipe" ? " (рецепт)" : ""}</option>`).join("")}</select></div>
        <input type="number" inputmode="decimal" data-g="${i}" value="${p.grams}" aria-label="Граммы"><span class="num right">${r0(N.nutrientsFor(p.food, p.grams).kcal)}</span></div>`
     : `<div class="pv miss"><div class="nm"><div>Не нашёл: «${esc(p.name || p.raw)}»</div></div><button class="link" data-new="${i}">Создать</button><span></span></div>`).join("");
@@ -301,14 +317,14 @@ function updateSaveBtn() {
   const kcal = ok.reduce((s, p) => s + N.nutrientsFor(p.food, p.grams).kcal, 0);
   $("#save").disabled = !ok.length;
   $("#save").textContent = ok.length ? `Записать · ${r0(kcal)} ккал` : "Записать";
-  $$("#pv .pv").forEach((row, i) => { const p = S.parsed[i]; const k = row.querySelector(".num"); if (p?.food && k) k.textContent = r0(N.nutrientsFor(p.food, p.grams).kcal); });
+  $$("#pv .pv:not(.pvh)").forEach((row, i) => { const p = S.parsed[i]; const k = row.querySelector(".num"); if (p?.food && k) k.textContent = r0(N.nutrientsFor(p.food, p.grams).kcal); });
 }
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 async function saveDraft() {
   const ok = S.parsed.filter((p) => p.food && p.grams > 0);
   const miss = S.parsed.filter((p) => !p.food);
-  if (!ok.length) return;
+  if (!ok.length || !pastOk()) return;
   const rows = ok.map((p) => ({ day: S.day, meal: S.meal, food_id: p.food.id, name: p.food.name, grams: p.grams, ...N.nutrientsFor(p.food, p.grams) }));
   $("#save").disabled = true;
   await q(S.sb.from("entries").insert(rows));
@@ -346,17 +362,17 @@ function modal(html, onSubmit, init) {
 }
 
 function editEntry(e) {
-  const food = S.foods.find((f) => f.id === e.food_id);
   modal(`<h2>${esc(e.name)}</h2>
     <label class="f">Граммы<input name="g" type="number" inputmode="decimal" value="${r0(e.grams)}"></label>
     <label class="f">Приём пищи<select name="m">${N.MEALS.map((m) => `<option ${m === e.meal ? "selected" : ""}>${m}</option>`).join("")}</select></label>
     <div class="row"><button value="cancel" formnovalidate>Отмена</button><span class="grow"></span><button class="primary" value="ok">Сохранить</button></div>`,
   async (btn, f) => {
+    if (!pastOk()) return false;
     const g = Number(f.g.value) || 0;
     const k = g / Number(e.grams || 1);
     const upd = { grams: g, meal: f.m.value };
-    if (food) Object.assign(upd, N.nutrientsFor(food, g));
-    else for (const key of N.NKEYS) upd[key] = r1(e[key] * k);
+    // от цифр самой записи: правка или удаление рецепта в базе прошлые записи не меняет
+    for (const key of N.NKEYS) upd[key] = Math.round(Number(e[key]) * k * 100) / 100;
     await q(S.sb.from("entries").update(upd).eq("id", e.id));
     renderToday();
   });
@@ -388,6 +404,7 @@ function composeDish() {
   async (btn, form) => {
     const r = calc(form);
     if (!r.items.length) { toast("Добавьте ингредиенты"); return false; }
+    if (!pastOk()) return false;
     const eat = Number(form.eat.value) || r.total;
     const name = form.name.value.trim() || typeLabel();
     let foodId = null;
