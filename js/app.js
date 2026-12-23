@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.2019";
+import * as N from "./nutrition.js?v=2026-12-23.2030";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.2019";
+const APP_VERSION = "2026-12-23.2030";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -226,7 +226,7 @@ function barsHTML(tot, targets, burned = 0) {
     const isOver = st.pct > 1 && n.type !== "min" && (n.type === "max" || st.pct > 1.1);
     const cls = st.status === "over" ? "st-over" : st.status === "good" ? "st-good" : st.status === "warn" ? "st-warn" : "";
     const pctTxt = `${Math.round(st.pct * 100)}%`;
-    if (n.key !== "kcal") return `<div class="bar ${n.key}">
+    if (n.key !== "kcal") return `<div class="bar ${n.key}" data-k="${n.key}">
       <div class="top"><span>${n.label}</span><span class="num ${cls}">${pctTxt}</span></div>
       <div class="track" role="img" aria-label="${n.label}: ${pctTxt}">
         <div class="fill" style="width:${isOver ? 100 - overW : w}%;background:${n.color}"></div>
@@ -234,7 +234,7 @@ function barsHTML(tot, targets, burned = 0) {
       </div>
       <div class="sub"><span class="num"><b>${st.eaten}</b>/${st.target} ${n.unit}</span><span class="${cls}">${st.note.replace("осталось", "ещё")}</span></div>
     </div>`;
-    return `<div class="bar ${n.key}">
+    return `<div class="bar ${n.key}" data-k="${n.key}">
       <div class="top"><span>${n.label}</span><span class="num"><b>${st.eaten}</b> / ${st.target} ${n.unit}</span></div>
       <div class="track" role="img" aria-label="${n.label}: ${Math.round(st.pct * 100)}%">
         <div class="fill" style="width:${isOver ? 100 - overW : w}%;background:${n.color}"></div>
@@ -244,6 +244,58 @@ function barsHTML(tot, targets, burned = 0) {
     </div>`;
   });
   return html[0] + `<div class="mini">${html.slice(1).join("")}</div>`;
+}
+
+// Окно по тапу на шкалу: откуда набрали нутриент за день и короткие комментарии (по правилам, без ИИ)
+function nutrientInfo(key, tot, burned) {
+  const n = N.NUTRIENTS.find((x) => x.key === key);
+  if (!n) return;
+  const target = key === "kcal" ? S.targets.kcal + burned : S.targets[key];
+  const st = N.barState(n, tot[key] || 0, target);
+  const fmt = (v) => (Math.abs(v) >= 10 ? r0(v) : r1(v));
+  const known = S.entries.filter((e) => e[key] != null), unknown = S.entries.length - known.length;
+  const by = new Map();
+  for (const e of known) {
+    const o = by.get(e.name) || { name: e.name, v: 0, g: 0 };
+    o.v += Number(e[key]) || 0; o.g += Number(e.grams) || 0; by.set(e.name, o);
+  }
+  const total = [...by.values()].reduce((a, o) => a + o.v, 0);
+  const list = [...by.values()].filter((o) => o.v > 0).sort((a, b) => b.v - a.v);
+  const rest = Math.max(target - (tot[key] || 0), 0), over = Math.max((tot[key] || 0) - target, 0);
+  const notes = [];
+  const lbl = n.label.toLowerCase();
+  if (n.type === "min") notes.push(rest > 0 ? `До нормы ещё ${fmt(rest)} ${n.unit}.` : `Норма набрана${over ? `, сверху ${fmt(over)} ${n.unit}` : ""}. Хорошо.`);
+  else if (n.type === "max") notes.push(over > 0 ? `Лимит превышен на ${fmt(over)} ${n.unit}. Один такой день не страшен, важнее среднее за неделю.`
+    : st.pct > 0.85 ? `Лимит почти набран, остаётся ${fmt(rest)} ${n.unit}.` : `До лимита ещё ${fmt(rest)} ${n.unit}.`);
+  else notes.push(st.pct > 1.1 ? `Выше нормы на ${fmt(over)} ${n.unit}.` : st.pct >= 0.9 ? "В пределах нормы." : `Осталось ${fmt(rest)} ${n.unit}.`);
+  if (list.length >= 2 && total > 0 && list[0].v / total >= 0.4)
+    notes.push(`Главный источник: «${list[0].name}», ${r0((list[0].v / total) * 100)}% от съеденного.`);
+  // чем добрать или что убавить: из того, что человек сам ест
+  const mine = [...new Set((S.hist || []).map((h) => h.food_id).filter(Boolean))].map((id) => S.foods.find((f) => f.id === id)).filter(Boolean);
+  if (n.type === "min" && rest > 0) {
+    const dens = (f) => (Number(f[key]) || 0) / Math.max(Number(f.kcal) || 1, 1);
+    const pick = mine.filter((f) => Number(f[key]) > 0).sort((a, b) => dens(b) - dens(a)).slice(0, 3);
+    if (pick.length) notes.push("Добрать из того, что вы обычно едите: " + pick.map((f) => {
+      const g = Math.max(10, Math.min(Math.round(rest / Number(f[key]) * 10) * 10, Number(f.portion_g) || 150)); // не больше обычной порции
+      return `${f.name} ${g} г ≈ +${fmt(Number(f[key]) * g / 100)} ${n.unit}`;
+    }).join("; ") + ".");
+  }
+  if ((n.type === "max" && st.pct > 0.85) || (n.type === "range" && st.pct > 1.1)) {
+    if (list[0]) notes.push(`Чтобы было меньше, проще всего уменьшить порцию «${list[0].name}» или заменить его.`);
+    if (n.type === "max") {
+      const low = mine.filter((f) => f[key] != null && Number(f[key]) <= (key === "chol" ? 5 : 1) && f.kind !== "recipe" && Number(f.protein) >= 10).slice(0, 3);
+      if (low.length) notes.push(`Из ваших продуктов почти без ${key === "chol" ? "холестерина" : "насыщенных жиров"}: ${low.map((f) => f.name).join(", ")}.`);
+    }
+  }
+  if (unknown) notes.push(`У ${unknown} ${unknown === 1 ? "записи" : "записей"} нет данных по показателю «${lbl}», в расчёт они не вошли.`);
+  const rows = list.map((o) => `<div class="src"><span class="nm">${esc(o.name)} <span class="g">${r0(o.g)} г</span></span>
+    <span class="num">${fmt(o.v)} ${n.unit}</span><span class="pct num muted">${total ? r0((o.v / total) * 100) : 0}%</span>
+    <div class="sbar"><div style="width:${total ? (o.v / list[0].v) * 100 : 0}%;background:${n.color}"></div></div></div>`).join("");
+  modal(`<div class="row between"><h2 style="margin:0">${n.label}</h2><span class="num"><b>${st.eaten}</b> / ${st.target} ${n.unit}</span></div>
+    <p class="small muted" style="margin:2px 0 10px">${dayLabel(S.day)}${key === "kcal" && burned ? `, с учётом активности +${r0(burned)}` : ""}</p>
+    ${rows ? `<h3>Откуда</h3>${rows}` : `<p class="muted">За этот день ещё ничего не дало ${lbl === "калории" ? "калорий" : "этот показатель"}.</p>`}
+    <h3>Комментарии</h3>${notes.map((t) => `<p class="note">${esc(t)}</p>`).join("")}
+    <div class="row"><span class="grow"></span><button value="cancel" formnovalidate>Закрыть</button></div>`, () => {});
 }
 
 async function renderToday() {
@@ -261,7 +313,7 @@ async function renderToday() {
       <div class="center"><h1>${dayLabel(S.day)}</h1><div class="who">${esc(S.profile.name || "")}</div></div>
       <button class="icon" id="next" aria-label="Следующий день" ${S.day >= N.isoDay() ? "disabled style=opacity:.25" : ""}>›</button>
     </div>
-    <section class="card">${barsHTML(tot, S.targets, burned)}</section>
+    <section class="card" id="tbars">${barsHTML(tot, S.targets, burned)}</section>
     <section class="card" id="add">
       <div class="row between" style="margin-bottom:8px"><h2 style="margin:0">Записать еду</h2><button type="button" class="cam" id="cam" aria-label="Добавить продукт по фото этикетки">📷</button></div>
       <div class="chips" id="meals">${N.MEALS.map((m) => `<button class="chip ${m === S.meal ? "on" : ""}" data-m="${m}">${m}</button>`).join("")}</div>
@@ -280,6 +332,10 @@ async function renderToday() {
       ${S.acts.length ? `<h3><span>Активность</span></h3>${S.acts.map((a) => `<div class="ent"><span class="nm">${esc(a.kind)} <span class="g">${r0(a.minutes)} мин</span></span><span class="k good">−${r0(a.kcal)}</span><button class="icon" data-adel="${a.id}" aria-label="Удалить">×</button></div>`).join("")}` : ""}
     </section>`;
 
+  $$("#tbars .bar").forEach((el) => {
+    el.setAttribute("role", "button"); el.tabIndex = 0;
+    el.onclick = () => nutrientInfo(el.dataset.k, tot, burned);
+  });
   $("#prev").onclick = () => { S.day = N.addDays(S.day, -1); renderToday(); };
   $("#next").onclick = () => { if (S.day < N.isoDay()) { S.day = N.addDays(S.day, 1); renderToday(); } };
   $$("#meals .chip").forEach((b) => (b.onclick = () => {
@@ -1240,10 +1296,10 @@ async function checkUpdate() {
   try {
     const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
     const { version } = await r.json();
-    if (version && version !== APP_VERSION) showUpdateBar();
+    if (version && version !== APP_VERSION) showUpdateBar(version);
   } catch {}
 }
-function showUpdateBar() {
+function showUpdateBar(version) {
   if ($("#upd")) return;
   const bar = document.createElement("div");
   bar.id = "upd";
@@ -1256,7 +1312,8 @@ function showUpdateBar() {
     // обновить файлы в кэше браузера, затем перезапустить; текст в поле ввода сохранён
     await Promise.all(["./", "index.html", "js/app.js", "js/nutrition.js", "css/style.css", "config.js", "manifest.json"]
       .map((u) => fetch(u, { cache: "reload" }).catch(() => {})));
-    location.reload();
+    // новый адрес страницы: iPhone не сможет отдать старую index.html из кэша
+    location.replace(location.pathname + "?v=" + encodeURIComponent(version) + location.hash);
   };
 }
 setInterval(checkUpdate, 15 * 60 * 1000);
