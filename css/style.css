@@ -137,3 +137,5 @@ button:disabled { opacity: .45; }
 #upd { position: fixed; left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 20; display: flex; align-items: center; gap: 10px;
   background: var(--card); color: var(--ink); border-radius: 14px; padding: 10px 10px 10px 16px; box-shadow: 0 4px 20px #0003; font-size: 15px; max-width: 616px; margin: 0 auto; }
 body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }
+[hidden] { display: none !important; }
+html.locked { overflow: hidden; height: 100%; }

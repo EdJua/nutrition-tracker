@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1709";
+import * as N from "./nutrition.js?v=2026-12-23.1712";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1709";
+const APP_VERSION = "2026-12-23.1712";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -334,9 +334,9 @@ function modal(html, onSubmit, init) {
   if (!document.body.classList.contains("locked")) {
     const y = window.scrollY;
     document.body.style.top = `-${y}px`;
-    document.body.classList.add("locked");
+    document.body.classList.add("locked"); document.documentElement.classList.add("locked");
     dlg.addEventListener("close", () => {
-      document.body.classList.remove("locked");
+      document.body.classList.remove("locked"); document.documentElement.classList.remove("locked");
       document.body.style.top = "";
       window.scrollTo(0, y);
     }, { once: true });
@@ -810,7 +810,8 @@ function renderBase() {
       <button class="wide" id="pe">Изменить параметры и нормы</button></section>
     <section class="card"><h2>Виджет на iPhone</h2>
       <p class="small">Скрипт для приложения Scriptable лежит в репозитории, файл <code>scriptable/nutrition-widget.js</code>. Инструкция в README.</p>
-      <button class="wide" id="out">Выйти из аккаунта</button></section>`;
+      <button class="wide" id="out">Выйти из аккаунта</button>
+      <p class="small muted" style="text-align:center;margin:10px 0 0">Версия ${APP_VERSION}</p></section>`;
   const sq = $("#sq");
   sq.oninput = () => { baseQuery = sq.value; const pos = sq.selectionStart; renderBase(); const el = $("#sq"); el.focus(); el.setSelectionRange(pos, pos); };
   $$("#fl details").forEach((d) => (d.ontoggle = () => (d.open ? baseUI.open.add(d.dataset.g) : baseUI.open.delete(d.dataset.g))));
