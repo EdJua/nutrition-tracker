@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1824";
+import * as N from "./nutrition.js?v=2026-12-23.1850";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1824";
+const APP_VERSION = "2026-12-23.1850";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -14,7 +14,7 @@ const app = $("#app");
 const S = {
   sb: null, user: null, profile: null, targets: null, weight: null,
   foods: [], index: [], day: N.isoDay(), tab: "today", entries: [], acts: [], freq: [],
-  meal: N.mealByHour(new Date().getHours()), draft: localStorage.getItem("draft") || "", parsed: [], period: 7, openMeals: new Set(),
+  meal: N.mealByHour(new Date().getHours()), rows: [], activeRow: null, period: 7, openMeals: new Set(),
 };
 
 function toast(msg) {
@@ -66,8 +66,10 @@ async function boot() {
   S.user = data.session.user;
   await loadBase();
   if (!S.profile || !S.profile.height_cm) return renderProfile(true);
-  const add = new URLSearchParams(location.search).get("add");
-  if (add) { S.draft = add; history.replaceState(null, "", location.pathname); }
+  S.rows = loadRows();
+  S.rows.forEach(parseRow);
+  const add = new URLSearchParams(location.search).get("add"); // «Команды» на iPhone: ?add=гречка 150
+  if (add) { S.rows = S.rows.filter((r) => r.text.trim()); for (const p of N.parseText(S.index, add)) { const r = newRow(p.raw); parseRow(r); S.rows.push(r); } saveRows(); history.replaceState(null, "", location.pathname); }
   $("#tabs").hidden = false;
   go(location.hash.slice(1) || "today");
 }
@@ -227,13 +229,12 @@ async function renderToday() {
     </div>
     <section class="card">${barsHTML(tot, S.targets, burned)}</section>
     <section class="card" id="add">
-      <h2>Записать еду</h2>
+      <div class="row between" style="margin-bottom:8px"><h2 style="margin:0">Записать еду</h2><button type="button" class="cam" id="cam" aria-label="Добавить продукт по фото этикетки">📷</button></div>
       <div class="chips" id="meals">${N.MEALS.map((m) => `<button class="chip ${m === S.meal ? "on" : ""}" data-m="${m}">${m}</button>`).join("")}</div>
-      <div class="txtwrap"><textarea id="txt" rows="2" placeholder="гречка 150, курица 120, огурец, 2 яйца" autocomplete="off" autocapitalize="off">${esc(S.draft)}</textarea>
-        <button type="button" class="cam" id="cam" aria-label="Добавить продукт по фото этикетки">📷</button></div>
-      <div class="preview" id="pv"></div>
-      <div class="row"><button class="primary grow" id="save" disabled style="min-height:44px">Записать</button><button id="compose" style="min-height:44px">Собрать блюдо</button></div>
+      <div id="rows">${rowsHTML()}</div>
+      <div class="row addbtns"><button type="button" id="more">＋ Ещё</button><button type="button" id="newfood">Добавить</button><button type="button" id="compose">Собрать блюдо</button></div>
       ${S.freq.length ? `<h3>Часто едите</h3><div class="chips" id="freq">${S.freq.map((f, i) => `<button class="chip" data-i="${i}">${esc(f.name)} ${f.grams}</button>`).join("")}</div>` : ""}
+      <button class="primary wide" id="save" disabled style="min-height:46px;margin-top:12px">Записать</button>
     </section>
     ${sugg.length ? `<section class="card"><h2>Чем добрать норму</h2>${sugg.map((s) => `<div class="ent"><span class="nm">${esc(s.food.name)} <span class="g">${s.grams} г</span></span><span class="small muted">${r0(s.n.kcal)} ккал · Б ${r0(s.n.protein)} · Кл ${r1(s.n.fiber)}</span></div>`).join("")}</section>` : ""}
     <section class="card">
@@ -247,16 +248,14 @@ async function renderToday() {
   $("#prev").onclick = () => { S.day = N.addDays(S.day, -1); renderToday(); };
   $("#next").onclick = () => { if (S.day < N.isoDay()) { S.day = N.addDays(S.day, 1); renderToday(); } };
   $$("#meals .chip").forEach((b) => (b.onclick = () => { S.meal = b.dataset.m; $$("#meals .chip").forEach((x) => x.classList.toggle("on", x === b)); }));
-  const txt = $("#txt");
-  txt.oninput = () => { S.draft = txt.value; localStorage.setItem("draft", S.draft); reparse(); };
   $$("#freq .chip").forEach((b) => (b.onclick = () => {
     const f = S.freq[b.dataset.i];
-    const same = S.parsed.find((p) => p.food && p.food.name === f.name && p.raw && txt.value.includes(p.raw));
-    if (same) txt.value = txt.value.replace(same.raw, `${f.name} ${Math.round((same.grams || 0) + f.grams)}`);
-    else txt.value = (txt.value.trim() ? txt.value.trim().replace(/,$/, "") + ", " : "") + `${f.name} ${f.grams}`;
-    S.draft = txt.value; localStorage.setItem("draft", S.draft); S.flashNext = true; reparse();
+    const food = S.foods.find((x) => x.name === f.name);
+    if (food) addFood(food, f.grams);
   }));
   $("#save").onclick = saveDraft;
+  $("#more").onclick = () => addRow();
+  $("#newfood").onclick = () => editFood({}, { onSaved: (name) => addToDraft(name) });
   $("#compose").onclick = () => composeDish();
   $("#cam").onclick = () => photoToDraft();
   $$("details.meal").forEach((d) => (d.ontoggle = () => (d.open ? S.openMeals.add(d.dataset.m) : S.openMeals.delete(d.dataset.m))));
@@ -271,7 +270,9 @@ async function renderToday() {
     await q(S.sb.from("activities").delete().eq("id", b.dataset.adel)); renderToday();
   }));
   $$(".ent[data-id]").forEach((el) => (el.onclick = () => editEntry(S.entries.find((e) => String(e.id) === el.dataset.id))));
-  reparse();
+  S.rows.forEach((r) => (r.flash = false));
+  bindRows();
+  updateSaveBtn();
 }
 
 // Правка прошедшего дня — только после подтверждения
@@ -281,71 +282,165 @@ function pastOk() {
   return confirm(`Это прошедший день (${d}). Точно внести изменения?`);
 }
 
-// Совпадает ли найденное с введённым названием точно (по названию или синониму)
-function exactFood(p) {
-  const n = N.norm(p.name || "");
-  if (!n || !p.food) return false;
-  return [p.food.name, ...(p.food.aliases || [])].some((a) => N.norm(a) === n);
+// ---------- Ввод еды строками ----------
+// Строка: то, что набрано («гречка 150»), найденный продукт, вес. Черновик хранится в телефоне.
+let rowSeq = 0;
+function newRow(text = "", extra = {}) { return { k: ++rowSeq, text, food: null, grams: null, gManual: false, picked: false, alts: [], name: "", ...extra }; }
+function loadRows() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("rows") || "null");
+    if (Array.isArray(saved)) return saved.map((r) => newRow(r.text, { gManual: !!r.gManual, grams: r.grams ?? null, pickedId: r.foodId ?? null }));
+  } catch {}
+  const old = localStorage.getItem("draft"); // черновик из прошлой версии
+  localStorage.removeItem("draft");
+  return old ? N.parseText(S.index, old).map((p) => newRow(p.raw)) : [];
 }
+function saveRows() {
+  localStorage.setItem("rows", JSON.stringify(S.rows.filter((r) => r.text.trim() || r.food).map((r) => ({ text: r.text, grams: r.gManual ? r.grams : null, gManual: r.gManual, foodId: r.picked ? r.food?.id : null }))));
+}
+function parseRow(r) {
+  const p = N.parseText(S.index, r.text)[0] || { name: "", alts: [], food: null, grams: null };
+  r.name = p.name || ""; r.alts = p.alts || [];
+  if (r.pickedId != null) { r.food = S.foods.find((f) => f.id === r.pickedId) || null; r.picked = !!r.food; delete r.pickedId; }
+  if (!r.picked) r.food = p.food;
+  if (!r.gManual) r.grams = r.food ? (r.picked ? Math.round(N.gramsFor(r.food, p.qty, p.unit)) : p.grams) : null;
+}
+// «гречка 150, 2 яйца» в одной строке → несколько строк
+function splitRow(r) {
+  const i = S.rows.indexOf(r);
+  if (i < 0) return false;
+  const parts = N.parseText(S.index, r.text);
+  if (parts.length < 2) return false;
+  S.rows.splice(i, 1, ...parts.map((p) => { const n = newRow(p.raw); parseRow(n); return n; }));
+  return true;
+}
+// Ушли из строки: вместо «гречка 150» показать название из базы, вес остаётся в своей колонке
+function tidyRow(r) {
+  if (!r.food || !r.text.trim() || r.text === r.food.name) return false;
+  r.text = r.food.name; r.name = r.food.name; r.picked = true; r.gManual = r.grams != null;
+  return true;
+}
+function exactRow(r) {
+  const n = N.norm(r.name || "");
+  if (!n || !r.food) return false;
+  return [r.food.name, ...(r.food.aliases || [])].some((a) => N.norm(a) === n);
+}
+const rowKcal = (r) => (r.food && r.grams > 0 ? N.nutrientsFor(r.food, r.grams).kcal : 0);
 
-function reparse() {
-  const before = new Map((S.parsed || []).filter((p) => p.food).map((p) => [p.food.id, p.grams]));
-  S.parsed = N.parseText(S.index, S.draft);
-  const flash = S.flashNext ? new Set(S.parsed.filter((p) => p.food && before.get(p.food.id) !== p.grams).map((p) => p.food.id)) : new Set();
-  S.flashNext = false;
-  const pv = $("#pv");
-  if (!pv) return;
-  pv.innerHTML = (S.parsed.some((p) => p.food) ? `<div class="pv pvh"><span>Продукт</span><span class="right">Вес, г</span><span class="right">ккал</span></div>` : "") + S.parsed.map((p, i) => p.food
-    ? `<div class="pv${flash.has(p.food.id) ? " flash" : ""}"><div class="nm"><select data-i="${i}" aria-label="Продукт">${p.alts.map((f) => `<option value="${f.id}" ${f.id === p.food.id ? "selected" : ""}>${esc(f.name)}${f.kind === "recipe" ? " (рецепт)" : ""}</option>`).join("")}${exactFood(p) ? "" : `<option value="new">＋ Создать «${esc(cap(p.name || p.raw))}»</option>`}</select></div>
-       <input type="number" inputmode="decimal" data-g="${i}" value="${p.grams}" aria-label="Граммы"><span class="num right">${r0(N.nutrientsFor(p.food, p.grams).kcal)}</span></div>`
-    : `<div class="pv miss"><div class="nm"><div>Не нашёл: «${esc(p.name || p.raw)}»</div></div><button class="link" data-new="${i}">Создать</button><span></span></div>`).join("");
-  const ok = S.parsed.filter((p) => p.food && p.grams > 0);
-  const kcal = ok.reduce((s, p) => s + N.nutrientsFor(p.food, p.grams).kcal, 0);
-  const btn = $("#save");
-  btn.disabled = !ok.length;
-  btn.textContent = ok.length ? `Записать · ${r0(kcal)} ккал` : "Записать";
-  $$("#pv select").forEach((s) => (s.onchange = () => {
-    const p = S.parsed[s.dataset.i];
-    if (s.value === "new") { s.value = p.food.id; return editFood({ name: cap(p.name || p.raw) }); }
-    p.food = S.foods.find((f) => String(f.id) === s.value);
-    p.grams = Math.round(N.gramsFor(p.food, p.qty, p.unit));
-    renderPreviewOnly();
-  }));
-  $$("#pv input").forEach((inp) => (inp.oninput = () => { S.parsed[inp.dataset.g].grams = Number(inp.value) || 0; updateSaveBtn(); }));
-  $$("#pv [data-new]").forEach((b) => (b.onclick = () => editFood({ name: cap(S.parsed[b.dataset.new].name || S.parsed[b.dataset.new].raw) })));
+function rowsHTML() {
+  if (!S.rows.length) S.rows.push(newRow());
+  return `<div class="frow frh"><span>Продукт</span><span class="right">Вес, г</span><span class="right">ккал</span><span></span></div>` +
+    S.rows.map((r) => `<div class="frow${r.flash ? " flash" : ""}" data-k="${r.k}">
+      <input class="ft" value="${esc(r.text)}" placeholder="например, гречка 150" autocomplete="off" autocapitalize="off" enterkeyhint="next" aria-label="Продукт">
+      <input class="fg" type="number" inputmode="decimal" value="${r.grams ?? ""}" placeholder="г" aria-label="Граммы">
+      <span class="fk num right">${r.food ? r0(rowKcal(r)) : ""}</span>
+      <button type="button" class="icon fx" aria-label="Убрать строку">×</button>
+      <div class="fm">${matchHTML(r)}</div></div>`).join("");
 }
-function renderPreviewOnly() {
-  const keep = S.parsed;
-  reparse();
-  // восстановить ручные выборы
-  keep.forEach((p, i) => { if (S.parsed[i] && p.food) { S.parsed[i].food = p.food; S.parsed[i].grams = p.grams; } });
-  const pv = $("#pv");
-  keep.forEach((p, i) => {
-    const sel = $(`select[data-i="${i}"]`, pv), inp = $(`input[data-g="${i}"]`, pv);
-    if (sel && p.food) { if (![...sel.options].some((o) => o.value == p.food.id)) sel.add(new Option(p.food.name, p.food.id)); sel.value = p.food.id; }
-    if (inp) inp.value = p.grams;
-  });
+function matchHTML(r) {
+  if (!r.text.trim()) return "";
+  const create = `<button type="button" class="chip mk" data-new="${r.k}">＋ Создать «${esc(cap(r.name || r.text.trim()))}»</button>`;
+  if (!r.food) return `<span class="small bad">Нет в базе.</span> ${create}`;
+  const label = `<span class="small muted">→ ${esc(r.food.name)}${r.food.kind === "recipe" ? " (рецепт)" : ""}</span>`;
+  if (S.activeRow !== r.k) return N.norm(r.food.name) === N.norm(r.name) ? "" : label;
+  const others = r.alts.filter((f) => f.id !== r.food.id).slice(0, 4);
+  return label + (others.length || !exactRow(r) ? `<div class="chips mk-wrap">${others.map((f) => `<button type="button" class="chip mk" data-pick="${f.id}">${esc(f.name)}</button>`).join("")}${exactRow(r) ? "" : create}</div>` : "");
+}
+function drawRows() {
+  const box = $("#rows");
+  if (!box) return;
+  box.innerHTML = rowsHTML();
+  S.rows.forEach((r) => (r.flash = false));
+  bindRows();
   updateSaveBtn();
 }
+function refreshRow(r) {
+  const el = $(`.frow[data-k="${r.k}"]`);
+  if (!el) return;
+  const fg = $(".fg", el);
+  if (document.activeElement !== fg) fg.value = r.grams ?? "";
+  $(".fk", el).textContent = r.food ? r0(rowKcal(r)) : "";
+  $(".fm", el).innerHTML = matchHTML(r);
+  bindMatch(el, r);
+  updateSaveBtn();
+}
+function bindMatch(el, r) {
+  $$(".mk", el).forEach((b) => {
+    b.onpointerdown = (ev) => ev.preventDefault(); // не терять фокус поля
+    b.onclick = () => {
+      if (b.dataset.new) return editFood({ name: cap(r.name || r.text.trim()) }, { onSaved: (name) => { r.text = name + (r.gManual || !r.grams ? "" : " " + r.grams); r.picked = false; parseRow(r); saveRows(); drawRows(); } });
+      r.food = S.foods.find((f) => String(f.id) === b.dataset.pick); r.picked = true;
+      if (!r.gManual) { const p = N.parseText(S.index, r.text)[0]; r.grams = Math.round(N.gramsFor(r.food, p?.qty, p?.unit)); }
+      saveRows(); refreshRow(r);
+    };
+  });
+}
+function bindRows() {
+  $$("#rows .frow[data-k]").forEach((el) => {
+    const r = S.rows.find((x) => String(x.k) === el.dataset.k);
+    const ft = $(".ft", el), fg = $(".fg", el);
+    ft.onfocus = fg.onfocus = () => { if (S.activeRow !== r.k) { const prev = S.rows.find((x) => x.k === S.activeRow); S.activeRow = r.k; if (prev) refreshRow(prev); refreshRow(r); } };
+    ft.oninput = () => { r.text = ft.value; r.picked = false; parseRow(r); saveRows(); refreshRow(r); };
+    ft.onkeydown = (ev) => {
+      if (ev.key !== "Enter") return;
+      ev.preventDefault();
+      if (splitRow(r)) { S.rows.forEach(tidyRow); saveRows(); drawRows(); return; }
+      tidyRow(r); saveRows();
+      addRow();
+    };
+    ft.onblur = () => {
+      if (splitRow(r)) { S.rows.forEach(tidyRow); saveRows(); drawRows(); return; }
+      if (tidyRow(r)) { ft.value = r.text; saveRows(); refreshRow(r); }
+    };
+    fg.oninput = () => { r.grams = Number(fg.value) || 0; r.gManual = fg.value !== ""; if (!r.gManual) parseRow(r); saveRows(); refreshRow(r); };
+    $(".fx", el).onclick = () => { S.rows = S.rows.filter((x) => x !== r); saveRows(); drawRows(); };
+    bindMatch(el, r);
+  });
+}
+function addRow(text = "") {
+  const empty = S.rows.find((r) => !r.text.trim());
+  const r = empty || newRow(text);
+  if (!empty) S.rows.push(r);
+  drawRows();
+  const ft = $(`.frow[data-k="${r.k}"] .ft`);
+  if (ft) ft.focus();
+}
+// Добавить продукт строкой (после «Часто едите», фото, нового продукта): тот же продукт — прибавить вес
+function addFood(food, grams) {
+  const same = S.rows.find((r) => r.food && r.food.id === food.id);
+  if (same) { same.grams = Math.round((same.grams || 0) + grams); same.text = food.name; same.gManual = true; same.picked = true; same.flash = true; }
+  else {
+    const empty = S.rows.find((r) => !r.text.trim());
+    const r = empty || newRow();
+    Object.assign(r, { text: food.name, name: food.name, food, grams, picked: true, gManual: true, flash: true });
+    if (!empty) S.rows.push(r);
+  }
+  saveRows(); drawRows();
+}
+function addToDraft(name) {
+  const food = S.foods.find((f) => f.name === name);
+  if (food) addFood(food, Math.round(N.gramsFor(food, null)));
+  else { S.rows.push(newRow(name, { flash: true })); parseRow(S.rows.at(-1)); saveRows(); drawRows(); }
+}
 function updateSaveBtn() {
-  const ok = S.parsed.filter((p) => p.food && p.grams > 0);
-  const kcal = ok.reduce((s, p) => s + N.nutrientsFor(p.food, p.grams).kcal, 0);
-  $("#save").disabled = !ok.length;
-  $("#save").textContent = ok.length ? `Записать · ${r0(kcal)} ккал` : "Записать";
-  $$("#pv .pv:not(.pvh)").forEach((row, i) => { const p = S.parsed[i]; const k = row.querySelector(".num"); if (p?.food && k) k.textContent = r0(N.nutrientsFor(p.food, p.grams).kcal); });
+  const ok = S.rows.filter((r) => r.food && r.grams > 0);
+  const btn = $("#save");
+  if (!btn) return;
+  btn.disabled = !ok.length;
+  btn.textContent = ok.length ? `Записать · ${r0(ok.reduce((s, r) => s + rowKcal(r), 0))} ккал` : "Записать";
 }
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 async function saveDraft() {
-  const ok = S.parsed.filter((p) => p.food && p.grams > 0);
-  const miss = S.parsed.filter((p) => !p.food);
+  S.rows.forEach((r) => splitRow(r));
+  const ok = S.rows.filter((r) => r.food && r.grams > 0);
   if (!ok.length || !pastOk()) return;
-  const rows = ok.map((p) => ({ day: S.day, meal: S.meal, food_id: p.food.id, name: p.food.name, grams: p.grams, ...N.nutrientsFor(p.food, p.grams) }));
+  const rows = ok.map((r) => ({ day: S.day, meal: S.meal, food_id: r.food.id, name: r.food.name, grams: r.grams, ...N.nutrientsFor(r.food, r.grams) }));
   $("#save").disabled = true;
   try { await q(S.sb.from("entries").insert(rows)); }
-  catch { $("#save").disabled = false; return; } // текст остаётся в поле, можно нажать ещё раз
-  S.draft = miss.map((p) => p.raw).join(", ");
-  localStorage.setItem("draft", S.draft);
+  catch { $("#save").disabled = false; return; } // строки остаются, можно нажать ещё раз
+  S.rows = S.rows.filter((r) => !ok.includes(r) && r.text.trim());
+  saveRows();
   S.freq = [];
   toast(`Записано: ${rows.length}`);
   renderToday();
@@ -542,9 +637,10 @@ const FIELDS = [["kcal", "Ккал"], ["protein", "Белки, г"], ["fat", "Ж
 function editFood(f = {}, opts = {}) {
   if (f.kind === "recipe") return editRecipe(f);
   modal(`<h2>${f.id ? "Продукт" : "Новый продукт"}</h2>
-    <label class="btn wide center" style="display:block;margin:0 0 12px;cursor:pointer">📷 Заполнить по фото этикетки<input type="file" name="photo" accept="image/*" hidden></label>
+    <label class="f">Название<input name="name" required value="${esc(f.name || "")}" placeholder="например, ленивые голубцы со свининой"></label>
+    <div class="row fillbtns"><label class="btn center">📷 По фото<input type="file" name="photo" accept="image/*" hidden></label>
+      <button type="button" id="websearch">🔎 Найти в сети</button></div>
     <p class="small muted" id="scanNote" hidden></p>
-    <label class="f">Название<input name="name" required value="${esc(f.name || "")}"></label>
     <label class="f">Другие названия через запятую<input name="aliases" value="${esc((f.aliases || []).join(", "))}"></label>
     <label class="f">Группа<select name="category"><option value="">—</option>${N.CATEGORIES.map(([k, l]) => `<option value="${k}" ${f.category === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <div class="grid2"><label class="f">Значения указаны<select name="basis"><option value="100">на 100 г</option><option value="portion">на порцию</option></select></label>
@@ -574,6 +670,7 @@ function editFood(f = {}, opts = {}) {
     form.basis.onchange = () => ($("#bwWrap").hidden = form.basis.value !== "portion");
     form.photo.onchange = () => form.photo.files[0] && scanLabel(form.photo.files[0], form);
     if (opts.file) setTimeout(() => scanLabel(opts.file, form), 0);
+    $("#websearch").onclick = () => webSearch(form);
   });
 }
 
@@ -588,39 +685,63 @@ function photoToDraft() {
   };
   inp.click();
 }
-function addToDraft(text) {
-  S.flashNext = true;
-  const t = (S.draft || "").trim().replace(/,$/, "");
-  S.draft = (t ? t + ", " : "") + text;
-  localStorage.setItem("draft", S.draft);
-  if (S.tab === "today") renderToday();
-  const txt = $("#txt");
-  if (txt) { txt.focus(); txt.setSelectionRange(txt.value.length, txt.value.length); }
-}
 
 // Фото этикетки → функция Supabase label-scan → поля формы
+async function callFn(name, body, seconds) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), seconds * 1000);
+  const stop = new Promise((resolve) => ctl.signal.addEventListener("abort", () => resolve(null)));
+  let res;
+  try { res = await Promise.race([S.sb.functions.invoke(name, { body, signal: ctl.signal }), stop]); }
+  finally { clearTimeout(timer); }
+  if (ctl.signal.aborted) throw new Error(`Не получилось за ${seconds} секунд. Проверьте интернет и нажмите «Повторить».`);
+  const { data, error } = res;
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch {}
+    if (/not found|404/i.test(msg)) msg = "Эта функция ещё не установлена в Supabase.";
+    if (/fetch|network|load failed|failed to send/i.test(msg)) msg = "Нет связи с сервером. Проверьте интернет и нажмите «Повторить».";
+    throw new Error(msg);
+  }
+  return data;
+}
+function showFail(note, e, retry) {
+  note.className = "small bad"; note.textContent = e.message + " ";
+  const again = document.createElement("button");
+  again.type = "button"; again.className = "link"; again.textContent = "Повторить";
+  again.onclick = retry;
+  note.appendChild(again);
+}
+
+// «Найти в сети»: усреднённые значения на 100 г по названию
+async function webSearch(form) {
+  const query = form.name.value.trim();
+  if (!query) { form.name.focus(); toast("Напишите название, например «ленивые голубцы со свининой»"); return; }
+  const note = $("#scanNote"), btn = $("#websearch");
+  note.hidden = false; note.className = "small muted"; note.innerHTML = `<span class="spin" aria-hidden="true"></span>Ищу «${esc(query)}» в сети… обычно 10–20 секунд`;
+  btn.disabled = true;
+  try {
+    const data = await callFn("food-search", { query }, 60);
+    if (!data.found) throw new Error(data.note || "Ничего не нашлось. Попробуйте назвать блюдо иначе.");
+    for (const [k] of FIELDS) form[k].value = data[k] ?? "";
+    form.basis.value = "100"; form.basis.onchange();
+    const range = data.kcal_min != null && data.kcal_max != null && data.kcal_max > data.kcal_min ? ` В источниках от ${r0(data.kcal_min)} до ${r0(data.kcal_max)} ккал на 100 г.` : "";
+    note.className = "small muted";
+    note.innerHTML = `Средние значения на 100 г.${range} ${esc(data.note || "")} Проверьте и сохраните.` +
+      (data.sources?.length ? `<br>Источники: ${data.sources.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || new URL(x.url).hostname)}</a>`).join(", ")}` : "");
+  } catch (e) {
+    showFail(note, e, () => webSearch(form));
+  }
+  btn.disabled = false;
+}
+
 async function scanLabel(file, form) {
   const note = $("#scanNote");
   note.hidden = false; note.className = "small muted scanning"; note.innerHTML = `<span class="spin" aria-hidden="true"></span>Читаю этикетку… обычно 5–10 секунд`;
   const btn = form.photo.closest("label"); btn.classList.add("busy");
   try {
     const image = await shrinkImage(file, 1600);
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 45000);
-    let res;
-    // signal обрывает запрос; гонка с таймером — на случай, если библиотека signal не поддержит
-    const stop = new Promise((resolve) => ctl.signal.addEventListener("abort", () => resolve(null)));
-    try { res = await Promise.race([S.sb.functions.invoke("label-scan", { body: { image, mediaType: "image/jpeg" }, signal: ctl.signal }), stop]); }
-    finally { clearTimeout(timer); }
-    if (ctl.signal.aborted) throw new Error("Не получилось за 45 секунд. Проверьте интернет и нажмите «Повторить».");
-    const { data, error } = res;
-    if (error) {
-      let msg = error.message;
-      try { msg = (await error.context.json()).error || msg; } catch {}
-      if (/not found|404/i.test(msg)) msg = "Функция распознавания ещё не установлена в Supabase (см. README).";
-      if (/fetch|network|load failed|failed to send/i.test(msg)) msg = "Нет связи с сервером. Проверьте интернет и нажмите «Повторить».";
-      throw new Error(msg);
-    }
+    const data = await callFn("label-scan", { image, mediaType: "image/jpeg" }, 45);
     if (!data.found) throw new Error("На фото не видно таблицы пищевой ценности. Попробуйте снять её ближе.");
     if (data.name && !form.name.value) form.name.value = data.name;
     for (const [k] of FIELDS) if (data[k] != null) form[k].value = data[k];
@@ -630,11 +751,7 @@ async function scanLabel(file, form) {
     note.textContent = "Проверьте цифры и сохраните." + (data.note ? " " + data.note : "");
     note.className = "small muted";
   } catch (e) {
-    note.className = "small bad"; note.textContent = e.message + " ";
-    const again = document.createElement("button");
-    again.type = "button"; again.className = "link"; again.textContent = "Повторить";
-    again.onclick = () => scanLabel(file, form);
-    note.appendChild(again);
+    showFail(note, e, () => scanLabel(file, form));
   }
   btn.classList.remove("busy");
   form.photo.value = "";
@@ -696,7 +813,7 @@ async function refreshFoods() {
   const foods = await fetchAll(() => S.sb.from("foods").select("*").order("name"));
   setFoods(foods);
   localStorage.setItem("foods", JSON.stringify(foods));
-  if (S.tab === "today") reparse();
+  if (S.tab === "today" && !$("#modal").open) { S.rows.forEach(parseRow); drawRows(); }
   if (S.tab === "base") renderBase();
 }
 
@@ -999,7 +1116,7 @@ document.addEventListener("visibilitychange", () => {
   if (!S.user || !S.targets) return;
   if (wasToday) S.day = N.isoDay();
   refreshFoods().catch(() => {});
-  if (S.tab === "today" && !$("#txt")?.value) renderToday();
+  if (S.tab === "today" && !document.activeElement?.closest?.("#rows")) renderToday();
 });
 
 boot().catch((e) => { console.error(e); app.innerHTML = `<div class="card"><p class="bad">Не удалось загрузиться: ${esc(e.message || e)}</p><button class="wide" onclick="localStorage.removeItem('sbUrl');localStorage.removeItem('sbKey');location.reload()">Ввести адрес базы заново</button></div>`; });

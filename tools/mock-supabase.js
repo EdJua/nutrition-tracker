@@ -47,7 +47,7 @@ class Q {
 export function createClient() {
   return {
     from: (t) => new Q(t),
-    functions: { invoke: async () => ({ data: { found: true, name: "Йогурт тест", basis: "portion", portion_g: 150, kcal: 120, protein: 9, fat: 3, carbs: 14, fiber: null, satfat: 2, chol: null, note: "Холестерин не указан" }, error: null }) },
+    functions: { invoke: async (name) => name === "food-search" ? ({ data: { found: true, name: "Голубцы ленивые", basis: "100g", kcal: 150, protein: 9, fat: 8, carbs: 11, fiber: 1.5, satfat: 3, chol: 30, kcal_min: 120, kcal_max: 190, note: "Среднее по 3 рецептам со свининой.", sources: [{ title: "Пример", url: "https://example.org/a" }] }, error: null }) : ({ data: { found: true, name: "Йогурт тест", basis: "portion", portion_g: 150, kcal: 120, protein: 9, fat: 3, carbs: 14, fiber: null, satfat: 2, chol: null, note: "Холестерин не указан" }, error: null }) },
     auth: {
       getSession: async () => ({ data: { session: localStorage.getItem("mockauth") ? { user: { id: UID } } : null } }),
       signInWithPassword: async () => { localStorage.setItem("mockauth", "1"); return { error: null }; },
