@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1818";
+import * as N from "./nutrition.js?v=2026-12-23.1822";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1818";
+const APP_VERSION = "2026-12-23.1822";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -227,9 +227,10 @@ async function renderToday() {
     </div>
     <section class="card">${barsHTML(tot, S.targets, burned)}</section>
     <section class="card" id="add">
-      <h2>Что съели?</h2>
+      <h2>Записать еду</h2>
       <div class="chips" id="meals">${N.MEALS.map((m) => `<button class="chip ${m === S.meal ? "on" : ""}" data-m="${m}">${m}</button>`).join("")}</div>
-      <textarea id="txt" rows="2" placeholder="гречка 150, курица 120, огурец, 2 яйца" autocomplete="off" autocapitalize="off">${esc(S.draft)}</textarea>
+      <div class="txtwrap"><textarea id="txt" rows="2" placeholder="гречка 150, курица 120, огурец, 2 яйца" autocomplete="off" autocapitalize="off">${esc(S.draft)}</textarea>
+        <button type="button" class="cam" id="cam" aria-label="Добавить продукт по фото этикетки">📷</button></div>
       <div class="preview" id="pv"></div>
       <div class="row"><button class="primary grow" id="save" disabled style="min-height:44px">Записать</button><button id="compose" style="min-height:44px">Собрать блюдо</button></div>
       ${S.freq.length ? `<h3>Часто едите</h3><div class="chips" id="freq">${S.freq.map((f, i) => `<button class="chip" data-i="${i}">${esc(f.name)} ${f.grams}</button>`).join("")}</div>` : ""}
@@ -253,10 +254,11 @@ async function renderToday() {
     const same = S.parsed.find((p) => p.food && p.food.name === f.name && p.raw && txt.value.includes(p.raw));
     if (same) txt.value = txt.value.replace(same.raw, `${f.name} ${Math.round((same.grams || 0) + f.grams)}`);
     else txt.value = (txt.value.trim() ? txt.value.trim().replace(/,$/, "") + ", " : "") + `${f.name} ${f.grams}`;
-    S.draft = txt.value; localStorage.setItem("draft", S.draft); reparse();
+    S.draft = txt.value; localStorage.setItem("draft", S.draft); S.flashNext = true; reparse();
   }));
   $("#save").onclick = saveDraft;
   $("#compose").onclick = () => composeDish();
+  $("#cam").onclick = () => photoToDraft();
   $$("details.meal").forEach((d) => (d.ontoggle = () => (d.open ? S.openMeals.add(d.dataset.m) : S.openMeals.delete(d.dataset.m))));
   $$("[data-del]").forEach((b) => (b.onclick = async (ev) => {
     ev.stopPropagation();
@@ -287,11 +289,14 @@ function exactFood(p) {
 }
 
 function reparse() {
+  const before = new Map((S.parsed || []).filter((p) => p.food).map((p) => [p.food.id, p.grams]));
   S.parsed = N.parseText(S.index, S.draft);
+  const flash = S.flashNext ? new Set(S.parsed.filter((p) => p.food && before.get(p.food.id) !== p.grams).map((p) => p.food.id)) : new Set();
+  S.flashNext = false;
   const pv = $("#pv");
   if (!pv) return;
   pv.innerHTML = (S.parsed.some((p) => p.food) ? `<div class="pv pvh"><span>Продукт</span><span class="right">Вес, г</span><span class="right">ккал</span></div>` : "") + S.parsed.map((p, i) => p.food
-    ? `<div class="pv"><div class="nm"><select data-i="${i}" aria-label="Продукт">${p.alts.map((f) => `<option value="${f.id}" ${f.id === p.food.id ? "selected" : ""}>${esc(f.name)}${f.kind === "recipe" ? " (рецепт)" : ""}</option>`).join("")}${exactFood(p) ? "" : `<option value="new">＋ Создать «${esc(cap(p.name || p.raw))}»</option>`}</select></div>
+    ? `<div class="pv${flash.has(p.food.id) ? " flash" : ""}"><div class="nm"><select data-i="${i}" aria-label="Продукт">${p.alts.map((f) => `<option value="${f.id}" ${f.id === p.food.id ? "selected" : ""}>${esc(f.name)}${f.kind === "recipe" ? " (рецепт)" : ""}</option>`).join("")}${exactFood(p) ? "" : `<option value="new">＋ Создать «${esc(cap(p.name || p.raw))}»</option>`}</select></div>
        <input type="number" inputmode="decimal" data-g="${i}" value="${p.grams}" aria-label="Граммы"><span class="num right">${r0(N.nutrientsFor(p.food, p.grams).kcal)}</span></div>`
     : `<div class="pv miss"><div class="nm"><div>Не нашёл: «${esc(p.name || p.raw)}»</div></div><button class="link" data-new="${i}">Создать</button><span></span></div>`).join("");
   const ok = S.parsed.filter((p) => p.food && p.grams > 0);
@@ -578,11 +583,12 @@ function photoToDraft() {
   inp.onchange = () => {
     const file = inp.files[0];
     if (!file) return;
-    editFood({}, { file, onSaved: (name) => addToDraft(name + " ") });
+    editFood({}, { file, onSaved: (name) => addToDraft(name) });
   };
   inp.click();
 }
 function addToDraft(text) {
+  S.flashNext = true;
   const t = (S.draft || "").trim().replace(/,$/, "");
   S.draft = (t ? t + ", " : "") + text;
   localStorage.setItem("draft", S.draft);
