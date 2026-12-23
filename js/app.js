@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1925";
+import * as N from "./nutrition.js?v=2026-12-23.2019";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1925";
+const APP_VERSION = "2026-12-23.2019";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -191,10 +191,10 @@ function freqFor(meal) {
   const tagged = (f) => Array.isArray(f.meals) && f.meals.length > 0;
   const med = (a) => a.sort((x, y) => x - y)[Math.floor(a.length / 2)];
   return [...m.values()]
-    // Отметки, поставленные вручную, главные. Отметки из истории дополняются:
-    // продукт, который стали есть в этот приём (2+ раза за 60 дней), появляется сам.
+    // Отметки, поставленные вручную, главные. Отметки из истории (общие на двоих) дополняются
+    // своей историей: что сам ешь в этот приём (2+ раза или в четверти случаев за 60 дней), появляется.
     .filter((o) => !tagged(o.food) ? o.here > 0
-      : o.food.meals.includes(meal) || (!o.food.meals_manual && o.here >= 2))
+      : o.food.meals.includes(meal) || (!o.food.meals_manual && (o.here >= 2 || o.here / o.gAll.length >= 0.25)))
     .sort((a, b) => b.here - a.here || b.gAll.length - a.gAll.length)
     .slice(0, 14)
     .map((o) => ({ food: o.food, name: o.food.name, grams: Math.round(med(o.g.length ? o.g : o.gAll)) }));
@@ -336,8 +336,10 @@ function parseRow(r) {
   const p = N.parseText(S.index, r.text)[0] || { name: "", alts: [], food: null, grams: null };
   r.name = p.name || ""; r.alts = p.alts || [];
   if (r.pickedId != null) { r.food = S.foods.find((f) => f.id === r.pickedId) || null; r.picked = !!r.food; delete r.pickedId; }
-  if (!r.picked) r.food = p.food;
-  if (!r.gManual) r.grams = r.food ? (r.picked ? Math.round(N.gramsFor(r.food, p.qty, p.unit)) : p.grams) : null;
+  // Само подставляется только точное название или синоним, остальное ждёт выбора из списка.
+  if (!r.picked) { r.cand = p.food; r.food = p.food && isExact(p.food, r.name) ? p.food : null; }
+  if (!r.gManual) r.grams = r.food ? (r.picked || r.food !== p.food ? Math.round(N.gramsFor(r.food, p.qty, p.unit)) : p.grams)
+    : p.qty && (!p.unit || p.unit === "g") ? p.qty : null; // вес виден и до выбора продукта
 }
 // «гречка 150, 2 яйца» в одной строке → несколько строк
 function splitRow(r) {
@@ -353,6 +355,13 @@ function tidyRow(r) {
   if (!r.food || !r.text.trim() || r.text === r.food.name) return false;
   r.text = r.food.name; r.name = r.food.name; r.picked = true; r.gManual = r.grams != null;
   return true;
+}
+// Точное совпадение: те же слова, с точностью до окончаний («борща» = «борщ», «яйца» = «яйцо»).
+function isExact(f, name) {
+  const ws = (t) => N.norm(t || "").split(/\s+/).filter(Boolean);
+  const same = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return a === b || (i >= 3 && i >= Math.max(a.length, b.length) - 3); };
+  const q = ws(name);
+  return !!q.length && [f.name, ...(f.aliases || [])].some((v) => { const w = ws(v); return w.length === q.length && w.every((x, i) => same(x, q[i])); });
 }
 function exactRow(r) {
   const n = N.norm(r.name || "");
@@ -373,12 +382,18 @@ function rowsHTML() {
 }
 function matchHTML(r) {
   if (!r.text.trim()) return "";
-  const create = `<button type="button" class="chip mk" data-new="${r.k}">＋ Создать «${esc(cap(r.name || r.text.trim()))}»</button>`;
-  if (!r.food) return `<span class="small bad">Нет в базе.</span> ${create}`;
-  const label = `<span class="small muted">→ ${esc(r.food.name)}${r.food.kind === "recipe" ? " (рецепт)" : ""}</span>`;
-  if (S.activeRow !== r.k) return N.norm(r.food.name) === N.norm(r.name) ? "" : label;
-  const others = r.alts.filter((f) => f.id !== r.food.id).slice(0, 4);
-  return label + (others.length || !exactRow(r) ? `<div class="chips mk-wrap">${others.map((f) => `<button type="button" class="chip mk" data-pick="${f.id}">${esc(f.name)}</button>`).join("")}${exactRow(r) ? "" : create}</div>` : "");
+  const title = cap(r.name || r.text.trim());
+  const create = `<button type="button" class="mk dd-opt dd-new" data-new="${r.k}">＋ Создать «${esc(title)}»</button>`;
+  if (!(S.activeRow === r.k && S.ftFocus)) {
+    if (r.food) return "";
+    return r.cand ? `<span class="small bad">Выберите продукт из списка</span>` : `<span class="small bad">Нет в базе.</span> ${create.replace("mk dd-opt dd-new", "chip mk")}`;
+  }
+  const seen = new Set(), opts = [];
+  for (const f of [r.food, r.cand, ...(r.alts || [])]) if (f && !seen.has(f.id)) { seen.add(f.id); opts.push(f); }
+  const exact = r.food && exactRow(r);
+  const list = opts.slice(0, 5).map((f) => `<button type="button" class="mk dd-opt${r.food?.id === f.id ? " sel" : ""}" data-pick="${f.id}">
+      <span class="dd-name">${esc(f.name)}</span><span class="dd-meta">${f.kind === "recipe" ? "рецепт · " : ""}${r0(f.kcal)} ккал/100 г</span></button>`).join("");
+  return `<div class="dd" role="listbox">${list}${exact ? "" : create}</div>`;
 }
 function drawRows() {
   const box = $("#rows");
@@ -406,6 +421,7 @@ function bindMatch(el, r) {
       r.food = S.foods.find((f) => String(f.id) === b.dataset.pick); r.picked = true;
       if (!r.gManual) { const p = N.parseText(S.index, r.text)[0]; r.grams = Math.round(N.gramsFor(r.food, p?.qty, p?.unit)); }
       saveRows(); refreshRow(r);
+      $(".fg", el)?.focus(); // дальше вес
     };
   });
 }
@@ -413,7 +429,14 @@ function bindRows() {
   $$("#rows .frow[data-k]").forEach((el) => {
     const r = S.rows.find((x) => String(x.k) === el.dataset.k);
     const ft = $(".ft", el), fg = $(".fg", el);
-    ft.onfocus = fg.onfocus = () => { if (S.activeRow !== r.k) { const prev = S.rows.find((x) => x.k === S.activeRow); S.activeRow = r.k; if (prev) refreshRow(prev); refreshRow(r); } };
+    const focus = (isFt) => () => {
+      const prev = S.activeRow !== r.k ? S.rows.find((x) => x.k === S.activeRow) : null;
+      const changed = S.activeRow !== r.k || S.ftFocus !== isFt;
+      S.activeRow = r.k; S.ftFocus = isFt;
+      if (prev) refreshRow(prev);
+      if (changed) refreshRow(r);
+    };
+    ft.onfocus = focus(true); fg.onfocus = focus(false);
     ft.oninput = () => { r.text = ft.value; r.picked = false; parseRow(r); saveRows(); refreshRow(r); };
     ft.onkeydown = (ev) => {
       if (ev.key !== "Enter") return;
@@ -424,7 +447,9 @@ function bindRows() {
     };
     ft.onblur = () => {
       if (splitRow(r)) { S.rows.forEach(tidyRow); saveRows(); drawRows(); return; }
-      if (tidyRow(r)) { ft.value = r.text; saveRows(); refreshRow(r); }
+      if (tidyRow(r)) { ft.value = r.text; saveRows(); }
+      // список прячем после того, как сработает нажатие, иначе кнопки ниже «уезжают» из-под пальца
+      setTimeout(() => { if (S.activeRow === r.k && document.activeElement !== ft) { S.ftFocus = false; refreshRow(r); } }, 250);
     };
     fg.oninput = () => { r.grams = Number(fg.value) || 0; r.gManual = fg.value !== ""; if (!r.gManual) parseRow(r); saveRows(); refreshRow(r); };
     $(".fx", el).onclick = () => { S.rows = S.rows.filter((x) => x !== r); saveRows(); drawRows(); };
@@ -917,14 +942,17 @@ async function renderStats() {
   const [entries, acts, weights] = await Promise.all([
     fetchAll(() => S.sb.from("entries").select("day,name,kcal,protein,fat,carbs,fiber,chol,satfat").gte("day", from).lte("day", to)),
     fetchAll(() => S.sb.from("activities").select("day,kcal,minutes").gte("day", from).lte("day", to)),
-    q(S.sb.from("measurements").select("day,weight").not("weight", "is", null).gte("day", N.addDays(from, -7)).order("day")),
+    q(S.sb.from("measurements").select("day,weight,waist,hips,chest").gte("day", N.addDays(to, -365)).order("day")),
   ]);
+  const allMs = weightsAll(weights), ovG = S.profile.overrides || {};
+  // вес за выбранный период (с запасом неделя), обхваты меняются медленно: за год
+  const weightsP = allMs.weight.filter((w) => w.day >= N.addDays(from, -7));
   const days = [];
   for (let d = from; d <= to; d = N.addDays(d, 1)) days.push({ day: d, ...N.sumRows(entries.filter((e) => e.day === d)) });
   const logged = days.filter((d) => d.kcal > 0);
   const avg = N.sumRows(logged);
   for (const k of N.NKEYS) avg[k] = logged.length ? avg[k] / logged.length : 0;
-  const recs = N.recommendations({ profile: S.profile, targets: S.targets, days, entries, weights });
+  const recs = N.recommendations({ profile: S.profile, targets: S.targets, days, entries, weights: weightsP });
   const pk = avg.protein * 4, fk = avg.fat * 9, ck = avg.carbs * 4, sum = pk + fk + ck || 1;
   const actMin = acts.reduce((s, a) => s + Number(a.minutes || 0), 0), actK = acts.reduce((s, a) => s + Number(a.kcal || 0), 0);
   const kcalSrc = N.topSources(entries, "kcal", 5);
@@ -937,9 +965,12 @@ async function renderStats() {
     <section class="card"><h2>Баланс БЖУ по калориям</h2>
       <div class="kpis"><div><div class="v">${r0((pk / sum) * 100)}%</div><div class="l">белки</div></div><div><div class="v">${r0((fk / sum) * 100)}%</div><div class="l">жиры</div></div><div><div class="v">${r0((ck / sum) * 100)}%</div><div class="l">углеводы</div></div></div>
       ${kcalSrc.length ? `<h3>Больше всего калорий дают</h3><p style="margin:0">${kcalSrc.map(esc).join(", ")}</p>` : ""}</section>
-    <section class="card"><h2>Вес</h2>${weights.length >= 2 ? weightChart(weights, S.profile.target_weight) : `<p class="muted">Нужно хотя бы два взвешивания. Записывайте вес на вкладке «Тело».</p>`}<div class="tip" id="tip2"></div></section>
+    ${allMs.weight.length ? `<section class="card"><h2>Вес</h2>${weightsP.length >= 2 ? seriesChart(weightsP, "weight", "кг", S.profile.target_weight, "Вес")
+      : `<p class="muted">Последнее взвешивание: ${allMs.weight.at(-1).weight} кг. График появится после второго.</p>`}<div class="tip"></div></section>` : ""}
+    ${girthHTML(allMs, ovG)}
     <section class="card"><h2>Активность</h2><div class="kpis"><div><div class="v">${acts.length}</div><div class="l">занятий</div></div><div><div class="v">${r0(actMin / 60 * 10) / 10}</div><div class="l">часов</div></div><div><div class="v">${r0(actK)}</div><div class="l">ккал</div></div></div></section>`;
   $$(".seg button").forEach((b) => (b.onclick = () => { S.period = Number(b.dataset.p); renderStats(); }));
+  if ($("#toBody")) $("#toBody").onclick = () => go("body");
   $$("svg [data-tip]").forEach((el) => (el.onclick = el.onmouseenter = () => {
     const tip = el.closest("section").querySelector(".tip");
     tip.textContent = el.dataset.tip;
@@ -968,20 +999,37 @@ function kcalChart(days, target) {
     <text class="lbl" x="${W}" y="${y(target) - 4}" text-anchor="end">норма ${target}</text>${xl}</svg>`;
 }
 
-function weightChart(ws, target) {
+const GIRTH = [["waist", "Талия", "goal_waist"], ["hips", "Бёдра", "goal_hips"], ["chest", "Грудь", null]];
+function weightsAll(ms) {
+  const out = {};
+  for (const k of ["weight", "waist", "hips", "chest"]) out[k] = ms.filter((m) => m[k] != null).map((m) => ({ day: m.day, [k]: Number(m[k]) }));
+  return out;
+}
+function girthHTML(all, ov) {
+  const have = GIRTH.filter(([k]) => all[k].length);
+  const goals = GIRTH.some(([, , g]) => g && ov[g]);
+  if (!have.length) return goals ? `<section class="card"><h2>Обхваты</h2><p class="muted">Чтобы видеть путь к цели по талии и бёдрам, введите текущие обхваты.</p>
+    <button class="primary wide" id="toBody">Ввести обхваты</button></section>` : "";
+  return `<section class="card"><h2>Обхваты, см</h2>${have.map(([k, l, g]) => {
+    const pts = all[k], goal = g ? ov[g] : null, last = pts.at(-1)[k];
+    const head = `<div class="row between" style="margin-top:8px"><b>${l}</b><span class="small muted">${pts.length >= 2 ? `${pts[0][k]} → ${last}` : `сейчас ${last}`}${goal ? `, цель ${goal}` : ""}</span></div>`;
+    return head + (pts.length >= 2 ? seriesChart(pts, k, "см", goal, l) : `<p class="small muted" style="margin:2px 0 6px">График появится после второго замера.</p>`);
+  }).join("")}<div class="tip"></div></section>`;
+}
+function seriesChart(ws, key, unit, target, label) {
   const W = 340, H = 150, pl = 34, pb = 18, ih = H - pb - 10;
-  const vals = ws.map((w) => Number(w.weight)).concat(target ? [Number(target)] : []);
-  const lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1);
+  const vals = ws.map((w) => Number(w[key])).concat(target ? [Number(target)] : []);
+  const lo = Math.floor(Math.min(...vals) - (unit === "кг" ? 1 : 2)), hi = Math.ceil(Math.max(...vals) + (unit === "кг" ? 1 : 2));
   const t0 = Date.parse(ws[0].day), t1 = Date.parse(ws[ws.length - 1].day) || t0 + 1;
   const x = (d) => pl + ((Date.parse(d) - t0) / Math.max(t1 - t0, 1)) * (W - pl - 6);
   const y = (v) => 10 + ih - ((v - lo) / (hi - lo)) * ih;
   const step = hi - lo > 10 ? 5 : hi - lo > 4 ? 2 : 1;
   let g = "";
   for (let v = lo; v <= hi; v += step) g += `<line class="grid" x1="${pl}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${pl - 4}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
-  const path = ws.map((w, i) => `${i ? "L" : "M"}${x(w.day).toFixed(1)},${y(w.weight).toFixed(1)}`).join("");
-  const dots = ws.map((w) => `<circle cx="${x(w.day)}" cy="${y(w.weight)}" r="4" fill="var(--accent)" stroke="var(--card)" stroke-width="2" data-tip="${new Date(w.day + "T12:00:00").toLocaleDateString("ru-RU", { day: "numeric", month: "short" })}: ${w.weight} кг" style="cursor:pointer"/>`).join("");
+  const path = ws.map((w, i) => `${i ? "L" : "M"}${x(w.day).toFixed(1)},${y(w[key]).toFixed(1)}`).join("");
+  const dots = ws.map((w) => `<circle cx="${x(w.day)}" cy="${y(w[key])}" r="4" fill="var(--accent)" stroke="var(--card)" stroke-width="2" data-tip="${new Date(w.day + "T12:00:00").toLocaleDateString("ru-RU", { day: "numeric", month: "short" })}: ${w[key]} ${unit}" style="cursor:pointer"/>`).join("");
   const tl = target ? `<line x1="${pl}" x2="${W}" y1="${y(target)}" y2="${y(target)}" stroke="var(--good)" stroke-dasharray="4 3" stroke-width="1.5"/><text class="lbl" x="${W}" y="${y(target) - 4}" text-anchor="end">цель ${target}</text>` : "";
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Вес">${g}${tl}<path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>${dots}</svg>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">${g}${tl}<path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>${dots}</svg>`;
 }
 
 // ---------- Тело ----------
@@ -1144,6 +1192,10 @@ function renderProfile(first) {
       <label class="f">Активность без учёта записанных тренировок<select name="activity">${N.ACTIVITY.map(([v, l]) => `<option value="${v}" ${Number(p.activity ?? 1.2) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <div class="grid2"><label class="f">Цель<select name="goal"><option value="lose" ${p.goal === "lose" ? "selected" : ""}>Снизить вес</option><option value="maintain" ${!p.goal || p.goal === "maintain" ? "selected" : ""}>Удержать вес</option><option value="gain" ${p.goal === "gain" ? "selected" : ""}>Набрать вес</option></select></label>
       <label class="f">Целевой вес, кг<input name="target_weight" type="number" step="any" inputmode="decimal" value="${p.target_weight ?? ""}"></label></div>
+      <h3>Обхваты сейчас, см</h3><p class="small muted" style="margin-top:0">Сохранятся как замер за сегодня. Дальше их удобно обновлять на вкладке «Тело».</p>
+      <div class="grid3"><label class="f">Талия<input name="cur_waist" type="number" step="any" inputmode="decimal"></label>
+      <label class="f">Бёдра<input name="cur_hips" type="number" step="any" inputmode="decimal"></label>
+      <label class="f">Грудь<input name="cur_chest" type="number" step="any" inputmode="decimal"></label></div>
       <div class="grid2"><label class="f">Цель по талии, см<input name="goal_waist" type="number" step="any" inputmode="decimal" value="${ov.goal_waist ?? ""}"></label>
       <label class="f">Цель по бёдрам, см<input name="goal_hips" type="number" step="any" inputmode="decimal" value="${ov.goal_hips ?? ""}"></label></div>
       <label class="f">Темп, кг в неделю<select name="weekly_rate">${[0.25, 0.5, 0.75, 1].map((v) => `<option ${Number(p.weekly_rate ?? 0.5) === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
@@ -1152,6 +1204,13 @@ function renderProfile(first) {
       <div class="row">${first ? "" : `<button type="button" id="cancel">Отмена</button>`}<span class="grow"></span><button class="primary">Сохранить</button></div>
     </form>`;
   if (!first) $("#cancel").onclick = () => { $("#tabs").hidden = false; go("base"); };
+  const lastG = {};
+  S.sb.from("measurements").select("day,waist,hips,chest").order("day", { ascending: false }).limit(60).then(({ data }) => {
+    for (const k of ["waist", "hips", "chest"]) {
+      const m = (data || []).find((x) => x[k] != null);
+      if (m) { lastG[k] = Number(m[k]); const inp = $("#pf")?.["cur_" + k]; if (inp && !inp.value) inp.value = m[k]; }
+    }
+  });
   $("#pf").onsubmit = async (ev) => {
     ev.preventDefault();
     const f = ev.target;
@@ -1159,10 +1218,12 @@ function renderProfile(first) {
       activity: Number(f.activity.value), goal: f.goal.value, target_weight: Number(f.target_weight.value) || null, weekly_rate: Number(f.weekly_rate.value), overrides: {} };
     if (!first) for (const [k] of FIELDS) if (Number(f["ov_" + k].value) > 0) row.overrides[k] = Number(f["ov_" + k].value);
     for (const k of ["goal_waist", "goal_hips"]) if (Number(f[k].value) > 0) row.overrides[k] = Number(f[k].value);
-    const w = Number(f.weight.value);
-    if (w && w !== Number(S.weight)) {
-      await q(S.sb.from("measurements").upsert({ user_id: S.user.id, day: N.isoDay(), weight: w }, { onConflict: "user_id,day" }));
-      S.weight = w;
+    const w = Number(f.weight.value), m = { user_id: S.user.id, day: N.isoDay() };
+    if (w && w !== Number(S.weight)) m.weight = w;
+    for (const k of ["waist", "hips", "chest"]) { const v = Number(f["cur_" + k].value); if (v > 0 && v !== lastG[k]) m[k] = v; }
+    if (Object.keys(m).length > 2) {
+      await q(S.sb.from("measurements").upsert(m, { onConflict: "user_id,day" }));
+      if (m.weight) S.weight = w;
     }
     row.targets = N.computeTargets(row, S.weight);
     await q(S.sb.from("profiles").upsert(row));
