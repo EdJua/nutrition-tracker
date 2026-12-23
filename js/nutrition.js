@@ -347,20 +347,26 @@ export const CATEGORIES = [
 ];
 export const DISH_TYPES = [
   { key: "salad", label: "Салат", groups: ["veg", "legume", "egg", "dairy", "fat", "nuts", "fish", "meat"] },
-  { key: "garnish", label: "Гарнир", groups: ["grain", "veg", "legume", "fat"] },
+  { key: "garnish", label: "Гарнир", groups: ["grain", "veg", "legume", "fat"], cooked: true },
   { key: "soup", label: "Первое", groups: ["veg", "meat", "grain", "legume", "fish", "fat", "dairy"] },
-  { key: "main", label: "Второе", groups: ["meat", "fish", "egg", "veg", "fat", "dairy", "grain"] },
+  { key: "main", label: "Второе", groups: ["meat", "fish", "egg", "veg", "fat", "dairy", "grain"], cooked: true },
   { key: "porridge", label: "Каша, завтрак", groups: ["grain", "dairy", "fruit", "nuts", "egg", "sweet"] },
   { key: "dessert", label: "Десерт", groups: ["fruit", "dairy", "sweet", "nuts"] },
   { key: "other", label: "Другое", groups: null },
 ];
 
 // Подсказки ингредиентов: продукты нужных групп, сначала те, что чаще берёте в этот тип блюда
+// Сырое, сухое, полуфабрикат: в гарнир и второе не предлагаем (поиском найти можно)
+export function isRaw(f) {
+  return /(^|\s)(сыр(ой|ая|ое|ые)|сух(ой|ая|ое|ие)|мука|фарш)(\s|$)/i.test(f.name) || /^(мука|фарш|овсяные хлопья)/i.test(f.name);
+}
+
 export function suggestIngredients(foods, typeKey, usage = {}, excludeIds = new Set()) {
   const t = DISH_TYPES.find((d) => d.key === typeKey) || DISH_TYPES[DISH_TYPES.length - 1];
   const order = t.groups || CATEGORIES.map(([k]) => k).filter((k) => k !== "dish");
   return foods
     .filter((f) => f.kind !== "recipe" && !excludeIds.has(f.id) && (order.includes(f.category) || (usage[f.id] || 0) > 0))
+    .filter((f) => !t.cooked || !isRaw(f) || (usage[f.id] || 0) > 0)
     .sort((a, b) => (usage[b.id] || 0) - (usage[a.id] || 0) || order.indexOf(a.category) - order.indexOf(b.category) || a.name.localeCompare(b.name, "ru"));
 }
 

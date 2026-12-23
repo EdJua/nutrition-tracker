@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js";
+import * as N from "./nutrition.js?v=2026-12-23.1701";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1650";
+const APP_VERSION = "2026-12-23.1701";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -380,7 +380,9 @@ function composeDish() {
     const name = form.name.value.trim() || typeLabel();
     let foodId = null;
     if (form.keep.checked) {
-      const row = { name, kind: "recipe", category: "dish", dish_type: st.type, aliases: [], ingredients: r.items.map((i) => ({ food_id: i.food.id, name: i.food.name, grams: i.grams })),
+      const same = S.foods.find((f) => f.name.toLowerCase() === name.toLowerCase());
+      if (same && !confirm(`«${same.name}» уже есть в базе${same.kind === "recipe" ? "" : " как продукт"}. Заменить его новым составом?\n\nОтмена — вернуться и поменять название.`)) { form.name.focus(); return false; }
+      const row = { name: same ? same.name : name, kind: "recipe", category: "dish", dish_type: st.type, aliases: [], ingredients: r.items.map((i) => ({ food_id: i.food.id, name: i.food.name, grams: i.grams })),
         cooked_g: r.total, portion_g: eat, ...r.per100 };
       const saved = await foodsWrite(row, (r) => S.sb.from("foods").upsert(r, { onConflict: "name" }).select("id").single());
       foodId = saved.id;
