@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.1822";
+import * as N from "./nutrition.js?v=2026-12-23.1824";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.1822";
+const APP_VERSION = "2026-12-23.1824";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -342,7 +342,8 @@ async function saveDraft() {
   if (!ok.length || !pastOk()) return;
   const rows = ok.map((p) => ({ day: S.day, meal: S.meal, food_id: p.food.id, name: p.food.name, grams: p.grams, ...N.nutrientsFor(p.food, p.grams) }));
   $("#save").disabled = true;
-  await q(S.sb.from("entries").insert(rows));
+  try { await q(S.sb.from("entries").insert(rows)); }
+  catch { $("#save").disabled = false; return; } // текст остаётся в поле, можно нажать ещё раз
   S.draft = miss.map((p) => p.raw).join(", ");
   localStorage.setItem("draft", S.draft);
   S.freq = [];
@@ -604,11 +605,20 @@ async function scanLabel(file, form) {
   const btn = form.photo.closest("label"); btn.classList.add("busy");
   try {
     const image = await shrinkImage(file, 1600);
-    const { data, error } = await S.sb.functions.invoke("label-scan", { body: { image, mediaType: "image/jpeg" } });
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 45000);
+    let res;
+    // signal обрывает запрос; гонка с таймером — на случай, если библиотека signal не поддержит
+    const stop = new Promise((resolve) => ctl.signal.addEventListener("abort", () => resolve(null)));
+    try { res = await Promise.race([S.sb.functions.invoke("label-scan", { body: { image, mediaType: "image/jpeg" }, signal: ctl.signal }), stop]); }
+    finally { clearTimeout(timer); }
+    if (ctl.signal.aborted) throw new Error("Не получилось за 45 секунд. Проверьте интернет и нажмите «Повторить».");
+    const { data, error } = res;
     if (error) {
       let msg = error.message;
       try { msg = (await error.context.json()).error || msg; } catch {}
       if (/not found|404/i.test(msg)) msg = "Функция распознавания ещё не установлена в Supabase (см. README).";
+      if (/fetch|network|load failed|failed to send/i.test(msg)) msg = "Нет связи с сервером. Проверьте интернет и нажмите «Повторить».";
       throw new Error(msg);
     }
     if (!data.found) throw new Error("На фото не видно таблицы пищевой ценности. Попробуйте снять её ближе.");
@@ -620,7 +630,11 @@ async function scanLabel(file, form) {
     note.textContent = "Проверьте цифры и сохраните." + (data.note ? " " + data.note : "");
     note.className = "small muted";
   } catch (e) {
-    note.className = "small bad"; note.textContent = e.message;
+    note.className = "small bad"; note.textContent = e.message + " ";
+    const again = document.createElement("button");
+    again.type = "button"; again.className = "link"; again.textContent = "Повторить";
+    again.onclick = () => scanLabel(file, form);
+    note.appendChild(again);
   }
   btn.classList.remove("busy");
   form.photo.value = "";

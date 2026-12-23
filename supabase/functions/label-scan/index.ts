@@ -56,7 +56,8 @@ Deno.serve(async (req: Request) => {
     if (typeof image !== "string" || image.length < 100) return json({ error: "Нет фото" }, 400);
     if (image.length > 6_000_000) return json({ error: "Фото слишком большое" }, 413);
 
-    const client = new Anthropic();
+    // не дольше ~30 с: приложение ждёт 45 с, функция Supabase живёт до 150 с
+    const client = new Anthropic({ timeout: 25_000, maxRetries: 1 });
     const response = await client.messages.parse({
       model: Deno.env.get("CLAUDE_MODEL") || "claude-haiku-5-5",
       max_tokens: 4000,
