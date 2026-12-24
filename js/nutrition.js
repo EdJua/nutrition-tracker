@@ -126,7 +126,7 @@ export function gramsFor(food, qty, unit) {
 
 export function splitInput(text) {
   return String(text || "")
-    .split(/\n|;|,(?!\d)|\s\+\s|\s+и\s+(?=\S)/)
+    .split(/\n|;|,(?!\d)|\s\+\s/)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -141,7 +141,11 @@ function parseOne(index, raw) {
 
 export function parseText(index, text) {
   const out = [];
-  for (const raw of splitInput(text)) {
+  for (const chunk of splitInput(text)) {
+    // «и» делит, только если целиком это не название из базы («Орзо с цуккини и брокколи»)
+    const byAnd = chunk.split(/\s+и\s+(?=\S)/);
+    if (byAnd.length > 1 && parseOne(index, chunk).score < 1.5) { out.push(...parseText(index, byAnd.join("\n"))); continue; }
+    const raw = chunk;
     const whole = parseOne(index, raw);
     // «чай с сахаром», «пельмени 250 со сметаной 20»: делим, если обе части узнаются лучше
     const parts = raw.split(/\s+(?:с|со)\s+/i);

@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-23.230959";
+import * as N from "./nutrition.js?v=2026-12-24.123346";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-23.230959";
+const APP_VERSION = "2026-12-24.123346";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -471,7 +471,7 @@ function parseRow(r) {
 // «гречка 150, 2 яйца» в одной строке → несколько строк
 function splitRow(r) {
   const i = S.rows.indexOf(r);
-  if (i < 0) return false;
+  if (i < 0 || r.picked) return false; // выбранный из базы продукт не делим, даже если в названии есть «и»
   const parts = N.parseText(S.index, r.text);
   if (parts.length < 2) return false;
   S.rows.splice(i, 1, ...parts.map((p) => { const n = newRow(p.raw); parseRow(n); return n; }));
@@ -650,7 +650,9 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 async function saveDraft() {
   S.rows.forEach((r) => splitRow(r));
   const ok = S.rows.filter((r) => r.food && r.grams > 0);
-  if (!ok.length || !pastOk()) return;
+  const wait = S.rows.filter((r) => r.text.trim() && !ok.includes(r));
+  if (!ok.length) { if (wait.length) toast(wait[0].food ? `Укажите вес: ${wait[0].food.name}` : `Выберите продукт из списка: ${wait[0].text}`); return; }
+  if (!pastOk()) return;
   const rows = ok.map((r) => ({ day: S.day, meal: S.meal, food_id: r.food.id, name: r.food.name, grams: r.grams, ...N.nutrientsFor(r.food, r.grams) }));
   $("#save").disabled = true;
   try { await q(S.sb.from("entries").insert(rows)); }
