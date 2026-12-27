@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-24.123346";
+import * as N from "./nutrition.js?v=2026-12-27.093017";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-24.123346";
+const APP_VERSION = "2026-12-27.093017";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -508,7 +508,7 @@ function rowHTML(r) {
   const empty = r === S.rows.at(-1) && !r.text.trim();
   return `<div class="frow${r.flash ? " flash" : ""}${empty ? " empty" : ""}" data-k="${r.k}">
       <input class="ft" value="${esc(r.text)}" placeholder="${empty && S.rows.length > 1 ? "ещё продукт" : "например, гречка 150"}" autocomplete="off" autocapitalize="off" enterkeyhint="next" aria-label="Продукт">
-      <input class="fg" type="number" inputmode="decimal" enterkeyhint="next" value="${r.grams ?? ""}" placeholder="г" aria-label="Граммы">
+      <input class="fg" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="next" value="${r.grams ?? ""}" placeholder="г" aria-label="Граммы">
       <span class="fk num right">${r.food ? r0(rowKcal(r)) : ""}</span>
       <button type="button" class="icon fx" aria-label="Убрать строку">${icon("x")}</button>
       <div class="fm">${matchHTML(r)}</div></div>`;
@@ -695,7 +695,7 @@ function modal(html, onSubmit, init) {
 
 function editEntry(e) {
   modal(`<h2>${esc(e.name)}</h2>
-    <label class="f">Граммы<input name="g" type="number" inputmode="decimal" value="${r0(e.grams)}"></label>
+    <label class="f">Граммы<input name="g" type="text" inputmode="decimal" autocomplete="off" value="${r0(e.grams)}"></label>
     <label class="f">Приём пищи<select name="m">${N.MEALS.map((m) => `<option ${m === e.meal ? "selected" : ""}>${m}</option>`).join("")}</select></label>
     <div class="row"><button value="cancel" formnovalidate>Отмена</button><span class="grow"></span><button class="primary" value="ok">Сохранить</button></div>`,
   async (btn, f) => {
@@ -736,15 +736,15 @@ function composeDish(opts = {}) {
       <h3 style="margin:0">Добавить</h3><span id="ccaret" class="muted" style="font-size:18px;padding:4px 8px"></span></button>
     <div class="chips wrap" id="csug" style="flex-wrap:wrap"></div>
     <div class="seg" id="cmode" style="margin-top:12px"><button type="button" data-m="each" class="on">Вес каждого</button><button type="button" data-m="total">Общая масса</button></div>
-    <label class="f" id="totalWrap" hidden>Общая масса блюда, г<input name="total" type="number" inputmode="decimal" placeholder="например 600"></label>
+    <label class="f" id="totalWrap" hidden>Общая масса блюда, г<input name="total" type="text" inputmode="decimal" autocomplete="off" placeholder="например 600"></label>
     <p class="small muted" id="cmodeHint"></p>
-    ${rec ? `<div class="grid2"><label class="f">Вес готового блюда, г<input name="cooked" type="number" inputmode="decimal" value="${rec.cooked_g ?? ""}" placeholder="если взвешивали"></label>
-      <label class="f">Обычная порция, г<input name="portion" type="number" inputmode="decimal" value="${rec.portion_g ?? 300}"></label></div>
+    ${rec ? `<div class="grid2"><label class="f">Вес готового блюда, г<input name="cooked" type="text" inputmode="decimal" autocomplete="off" value="${rec.cooked_g ?? ""}" placeholder="если взвешивали"></label>
+      <label class="f">Обычная порция, г<input name="portion" type="text" inputmode="decimal" autocomplete="off" value="${rec.portion_g ?? 300}"></label></div>
       <label class="f">Другие названия через запятую<input name="aliases" value="${esc((rec.aliases || []).join(", "))}"></label>
       <div class="f"><span>Подходит для</span><div class="chips" style="flex-wrap:wrap;margin-top:4px">${N.MEALS.map((m) => `<label class="chip chk"><input type="checkbox" name="meal_${m}" ${(rec.meals || []).includes(m) ? "checked" : ""}>${m}</label>`).join("")}</div>
       <span class="small muted">По отметкам «Часто едите» показывает продукт только в эти приёмы. Без отметок — там, где вы его ели.</span></div>` : ""}
     <div id="csum" class="small"></div>
-    ${rec ? "" : `<label class="f">Я съел, г<input name="eat" type="number" inputmode="decimal" placeholder="всё блюдо"></label>
+    ${rec ? "" : `<label class="f">Я съел, г<input name="eat" type="text" inputmode="decimal" autocomplete="off" placeholder="всё блюдо"></label>
     <label class="row small" style="margin:0 0 12px"><input type="checkbox" name="keep" style="width:auto"> Сохранить в базу, чтобы потом писать просто по названию</label>`}
     <div class="row">${rec?.id ? `<button value="del" formnovalidate class="bad">Удалить</button>` : ""}<button value="cancel" formnovalidate>Отмена</button><span class="grow"></span><button class="primary" value="ok">${rec ? "Сохранить" : "Записать"}</button></div>`,
   async (btn, form) => {
@@ -831,7 +831,7 @@ function composeDish(opts = {}) {
     };
     const draw = () => {
       $("#citems").innerHTML = st.items.length ? st.items.map((it, k) => `<div class="pv"><div class="nm">${esc(it.food.name)}</div>
-        <input type="number" inputmode="decimal" data-k="${k}" value="${it.grams ?? ""}" placeholder="${st.mode === "total" ? "поровну" : r0(N.gramsFor(it.food, null)) + " г"}" aria-label="Граммы">
+        <input type="text" inputmode="decimal" autocomplete="off" data-k="${k}" value="${it.grams ?? ""}" placeholder="${st.mode === "total" ? "поровну" : r0(N.gramsFor(it.food, null)) + " г"}" aria-label="Граммы">
         <button type="button" class="icon" data-rm="${k}" aria-label="Убрать ${esc(it.food.name)}">${icon("x")}</button></div>`).join("")
         : `<p class="small muted">Нажимайте на продукты ниже, чтобы добавить их в блюдо.</p>`;
       $$("#citems input").forEach((inp) => (inp.oninput = () => { st.items[inp.dataset.k].grams = inp.value === "" ? null : Number(inp.value); summary(); }));
@@ -956,10 +956,10 @@ function editFood(f = {}, opts = {}) {
       <span class="small muted">По отметкам «Часто едите» показывает продукт только в эти приёмы. Без отметок — там, где вы его ели.</span></div>
     <label class="f">Группа<select name="category"><option value="">—</option>${N.CATEGORIES.map(([k, l]) => `<option value="${k}" ${f.category === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <div class="grid2"><label class="f">Значения указаны<select name="basis"><option value="100">на 100 г</option><option value="portion">на порцию</option></select></label>
-    <label class="f" id="bwWrap" hidden>Вес порции, г<input name="basis_g" type="number" step="any" inputmode="decimal"></label></div>
-    <div class="grid2">${FIELDS.map(([k, l]) => `<label class="f">${l}<input name="${k}" type="number" step="any" inputmode="decimal" value="${f[k] ?? ""}" ${k === "kcal" ? "required" : ""}></label>`).join("")}</div>
-    <div class="grid2"><label class="f">Вес 1 шт, г<input name="piece_g" type="number" step="any" inputmode="decimal" value="${f.piece_g ?? ""}"></label>
-    <label class="f">Обычная порция, г<input name="portion_g" type="number" step="any" inputmode="decimal" value="${f.portion_g ?? ""}"></label></div>
+    <label class="f" id="bwWrap" hidden>Вес порции, г<input name="basis_g" type="text" inputmode="decimal" autocomplete="off"></label></div>
+    <div class="grid2">${FIELDS.map(([k, l]) => `<label class="f">${l}<input name="${k}" type="text" inputmode="decimal" autocomplete="off" value="${f[k] ?? ""}" ${k === "kcal" ? "required" : ""}></label>`).join("")}</div>
+    <div class="grid2"><label class="f">Вес 1 шт, г<input name="piece_g" type="text" inputmode="decimal" autocomplete="off" value="${f.piece_g ?? ""}"></label>
+    <label class="f">Обычная порция, г<input name="portion_g" type="text" inputmode="decimal" autocomplete="off" value="${f.portion_g ?? ""}"></label></div>
     <div class="row">${f.id ? `<button value="del" formnovalidate class="bad">Удалить</button>` : ""}<span class="grow"></span><button value="cancel" formnovalidate>Отмена</button><button class="primary" value="ok">Сохранить</button></div>`,
   async (btn, form) => {
     if (btn === "del") { if (!confirm("Удалить продукт из общей базы?")) return false; await q(S.sb.from("foods").delete().eq("id", f.id)); }
@@ -1307,7 +1307,7 @@ async function renderBody() {
       ${prog}${rate != null && ws.length >= 3 ? `<p class="small muted">Темп: ${rate > 0 ? "+" : ""}${r1(rate * 100) / 100} кг в неделю</p>` : ""}${goalRows}
     </section>
     <section class="card"><h2>Замер за сегодня</h2>
-      <form id="mf"><div class="grid3">${MF.map(([k, l]) => `<label class="f">${l}<input name="${k}" type="number" step="any" inputmode="decimal" value="${today[k] ?? ""}"></label>`).join("")}</div>
+      <form id="mf"><div class="grid3">${MF.map(([k, l]) => `<label class="f">${l}<input name="${k}" type="text" inputmode="decimal" autocomplete="off" value="${today[k] ?? ""}"></label>`).join("")}</div>
       <button class="primary wide">Сохранить замер</button></form></section>
     <section class="card"><h2>Активность</h2>
       <form id="af"><div class="grid2"><label class="f">Вид<select name="kind">${N.ACTS.map(([n, m]) => `<option value="${m}">${n}</option>`).join("")}</select></label>
@@ -1421,20 +1421,20 @@ function renderProfile(first) {
       <label class="f">Имя<input name="name" required value="${esc(p.name || "")}"></label>
       <div class="grid2"><label class="f">Пол<select name="sex"><option value="m" ${p.sex !== "f" ? "selected" : ""}>Мужской</option><option value="f" ${p.sex === "f" ? "selected" : ""}>Женский</option></select></label>
       <label class="f">Год рождения<input name="birth_year" type="number" inputmode="numeric" required value="${p.birth_year ?? ""}"></label>
-      <label class="f">Рост, см<input name="height_cm" type="number" inputmode="decimal" required value="${p.height_cm ?? ""}"></label>
-      <label class="f">Вес сейчас, кг<input name="weight" type="number" step="any" inputmode="decimal" placeholder="если не знаете — пусто" value="${S.weight ?? ""}"></label></div>
+      <label class="f">Рост, см<input name="height_cm" type="text" inputmode="decimal" autocomplete="off" required value="${p.height_cm ?? ""}"></label>
+      <label class="f">Вес сейчас, кг<input name="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="если не знаете — пусто" value="${S.weight ?? ""}"></label></div>
       <label class="f">Активность без учёта записанных тренировок<select name="activity">${N.ACTIVITY.map(([v, l]) => `<option value="${v}" ${Number(p.activity ?? 1.2) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <div class="grid2"><label class="f">Цель<select name="goal"><option value="lose" ${p.goal === "lose" ? "selected" : ""}>Снизить вес</option><option value="maintain" ${!p.goal || p.goal === "maintain" ? "selected" : ""}>Удержать вес</option><option value="gain" ${p.goal === "gain" ? "selected" : ""}>Набрать вес</option></select></label>
-      <label class="f">Целевой вес, кг<input name="target_weight" type="number" step="any" inputmode="decimal" value="${p.target_weight ?? ""}"></label></div>
+      <label class="f">Целевой вес, кг<input name="target_weight" type="text" inputmode="decimal" autocomplete="off" value="${p.target_weight ?? ""}"></label></div>
       <h3>Обхваты сейчас, см</h3><p class="small muted" style="margin-top:0">Сохранятся как замер за сегодня. Дальше их удобно обновлять на вкладке «Тело».</p>
-      <div class="grid3"><label class="f">Талия<input name="cur_waist" type="number" step="any" inputmode="decimal"></label>
-      <label class="f">Бёдра<input name="cur_hips" type="number" step="any" inputmode="decimal"></label>
-      <label class="f">Грудь<input name="cur_chest" type="number" step="any" inputmode="decimal"></label></div>
-      <div class="grid2"><label class="f">Цель по талии, см<input name="goal_waist" type="number" step="any" inputmode="decimal" value="${ov.goal_waist ?? ""}"></label>
-      <label class="f">Цель по бёдрам, см<input name="goal_hips" type="number" step="any" inputmode="decimal" value="${ov.goal_hips ?? ""}"></label></div>
+      <div class="grid3"><label class="f">Талия<input name="cur_waist" type="text" inputmode="decimal" autocomplete="off"></label>
+      <label class="f">Бёдра<input name="cur_hips" type="text" inputmode="decimal" autocomplete="off"></label>
+      <label class="f">Грудь<input name="cur_chest" type="text" inputmode="decimal" autocomplete="off"></label></div>
+      <div class="grid2"><label class="f">Цель по талии, см<input name="goal_waist" type="text" inputmode="decimal" autocomplete="off" value="${ov.goal_waist ?? ""}"></label>
+      <label class="f">Цель по бёдрам, см<input name="goal_hips" type="text" inputmode="decimal" autocomplete="off" value="${ov.goal_hips ?? ""}"></label></div>
       <label class="f">Темп, кг в неделю<select name="weekly_rate">${[0.25, 0.5, 0.75, 1].map((v) => `<option ${Number(p.weekly_rate ?? 0.5) === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
       ${first ? "" : `<h3>Нормы в день</h3><p class="small muted" style="margin-top:0">Пустое поле — считается автоматически (в скобках). Записанные тренировки добавляются к калориям дня.${auto.weightEstimated ? " Вес не указан, поэтому расчёт приблизительный: по среднему весу для вашего роста." : ""}</p>
-      <div class="grid2">${FIELDS.map(([k, l]) => `<label class="f">${l} (${auto[k]})<input name="ov_${k}" type="number" inputmode="decimal" value="${ov[k] ?? ""}"></label>`).join("")}</div>`}
+      <div class="grid2">${FIELDS.map(([k, l]) => `<label class="f">${l} (${auto[k]})<input name="ov_${k}" type="text" inputmode="decimal" autocomplete="off" value="${ov[k] ?? ""}"></label>`).join("")}</div>`}
       <div class="row">${first ? "" : `<button type="button" id="cancel">Отмена</button>`}<span class="grow"></span><button class="primary">Сохранить</button></div>
     </form>`;
   if (!first) $("#cancel").onclick = () => { $("#tabs").hidden = false; go("base"); };
@@ -1509,3 +1509,12 @@ document.addEventListener("visibilitychange", () => {
 });
 
 boot().catch((e) => { console.error(e); app.innerHTML = `<div class="card"><p class="bad">Не удалось загрузиться: ${esc(e.message || e)}</p><button class="wide" onclick="localStorage.removeItem('sbUrl');localStorage.removeItem('sbKey');location.reload()">Ввести адрес базы заново</button></div>`; });
+
+// Дробные числа: на iPhone с польской или русской раскладкой разделитель — запятая. Поля текстовые
+// с цифровой клавиатурой; запятую сразу меняем на точку, лишнее (буквы, второй разделитель) убираем.
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement) || el.inputMode !== "decimal") return;
+  const v = el.value.replace(/,/g, ".").replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1");
+  if (v !== el.value) { const pos = el.selectionStart; el.value = v; try { el.setSelectionRange(pos, pos); } catch {} }
+}, true);
