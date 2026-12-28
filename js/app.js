@@ -1,10 +1,11 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-28.194452";
+import * as N from "./nutrition.js?v=2026-12-28.200511";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-28.194452";
+const APP_VERSION = "2026-12-28.200511";
 
 const $ = (s, el = document) => el.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const r1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
@@ -1137,25 +1138,36 @@ async function weeklySummary(week) {
     weight: ch("weight"), waist: ch("waist"), hips: ch("hips"),
   };
 }
-async function weeklyReview() {
+let weeklyBusy = null; // идёт разбор: «Обновить» дождётся его, чтобы не оборвать
+async function weeklyReview(force) {
   const week = N.addDays(mondayOf(N.isoDay()), -7);
   const box = $("#weekly");
-  if (!box) return;
+  if (!box || weeklyBusy) return;
   const { data: have, error } = await S.sb.from("weekly_reviews").select("*").eq("week_start", week).maybeSingle();
   if (error) return; // таблицы ещё нет
   let r = have;
   if (!r) {
-    const key = "wr_try_" + week; // после неудачной попытки — снова не раньше чем через час
-    if (Date.now() - Number(localStorage.getItem(key) || 0) < 3600e3) return;
+    const key = "wr_fail_" + week; // пауза на час только после настоящей ошибки функции
+    if (!force && Date.now() - Number(localStorage.getItem(key) || 0) < 3600e3) return;
     const summary = await weeklySummary(week);
     if (!summary || !$("#weekly")) return; // меньше трёх дней с записями — разбирать нечего
-    localStorage.setItem(key, String(Date.now()));
     box.innerHTML = `<section class="card"><p class="muted" style="margin:0"><span class="spin"></span>Готовлю итоги прошлой недели…</p></section>`;
+    let done;
+    weeklyBusy = new Promise((res) => (done = res));
     try {
       const review = await callFn("weekly-review", { summary }, 40);
-      const { data } = await S.sb.from("weekly_reviews").upsert({ user_id: S.user.id, week_start: week, review }, { onConflict: "user_id,week_start" }).select().single();
-      r = data || { week_start: week, review, seen: false };
-    } catch { box.innerHTML = ""; return; }
+      const { data, error: e2 } = await S.sb.from("weekly_reviews").upsert({ user_id: S.user.id, week_start: week, review }, { onConflict: "user_id,week_start" }).select().single();
+      if (e2) throw new Error("Не удалось сохранить разбор.");
+      r = data;
+      localStorage.removeItem(key);
+    } catch (e) {
+      localStorage.setItem(key, String(Date.now()));
+      if ($("#weekly")) {
+        box.innerHTML = `<section class="card"><p style="margin:0 0 12px">Итоги недели не получились: ${esc(e.message || "ошибка")}</p><button class="wide" id="wretry">Повторить</button></section>`;
+        $("#wretry").onclick = () => weeklyReview(true);
+      }
+      return;
+    } finally { weeklyBusy = null; done(); }
   }
   if (r.seen || !$("#weekly")) { box.innerHTML = ""; return; }
   box.innerHTML = weeklyHTML(r, true);
@@ -1486,7 +1498,8 @@ function showUpdateBar(version) {
   window.scrollTo(0, 0);
   $("#updGo").onclick = async () => {
     if ($("#modal").open && !confirm("Открытая форма не сохранена и закроется. Обновить?")) return;
-    $("#updGo").disabled = true; $("#updGo").textContent = "Обновляю…";
+    $("#updGo").disabled = true; $("#updGo").textContent = weeklyBusy ? "Дождусь итогов недели…" : "Обновляю…";
+    if (weeklyBusy) await Promise.race([weeklyBusy, sleep(45000)]);
     // обновить файлы в кэше браузера, затем перезапустить; текст в поле ввода сохранён
     await Promise.all(["./", "index.html", "js/app.js", "js/nutrition.js", "css/style.css", "config.js", "manifest.json"]
       .map((u) => fetch(u, { cache: "reload" }).catch(() => {})));
