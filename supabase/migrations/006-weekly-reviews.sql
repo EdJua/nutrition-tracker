@@ -11,3 +11,6 @@ alter table weekly_reviews enable row level security;
 drop policy if exists "own weekly reviews" on weekly_reviews;
 create policy "own weekly reviews" on weekly_reviews for all
   using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- Без этого RLS-политика не помогает: роли authenticated нужны права на саму таблицу.
+grant select, insert, update on public.weekly_reviews to authenticated;

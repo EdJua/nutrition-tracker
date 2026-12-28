@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-27.093017";
+import * as N from "./nutrition.js?v=2026-12-28.194452";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-27.093017";
+const APP_VERSION = "2026-12-28.194452";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1145,8 +1145,8 @@ async function weeklyReview() {
   if (error) return; // таблицы ещё нет
   let r = have;
   if (!r) {
-    const key = "wr_try_" + week; // не чаще раза в 6 часов, если что-то не получилось
-    if (Date.now() - Number(localStorage.getItem(key) || 0) < 6 * 3600e3) return;
+    const key = "wr_try_" + week; // после неудачной попытки — снова не раньше чем через час
+    if (Date.now() - Number(localStorage.getItem(key) || 0) < 3600e3) return;
     const summary = await weeklySummary(week);
     if (!summary || !$("#weekly")) return; // меньше трёх дней с записями — разбирать нечего
     localStorage.setItem(key, String(Date.now()));
