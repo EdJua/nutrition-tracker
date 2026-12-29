@@ -1,8 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as N from "./nutrition.js?v=2026-12-28.200511";
+import * as N from "./nutrition.js?v=2026-12-29.070358";
 
 // Версия кода. tools/release.sh обновляет её здесь и в version.json при каждом выпуске.
-const APP_VERSION = "2026-12-28.200511";
+const APP_VERSION = "2026-12-29.070358";
 
 const $ = (s, el = document) => el.querySelector(s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -104,7 +104,9 @@ function config() {
 async function boot() {
   const { url, key } = config();
   if (!url || !key) return renderSetup();
-  S.sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+  S.sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true,
+    // без общей блокировки вкладок: на iPhone после сна она иногда не отпускается, и все запросы висят
+    lock: (_name, _timeout, fn) => fn() } });
   // Ссылка из письма «сброс пароля»: показать форму нового пароля
   if (/type=recovery/.test(location.hash + location.search)) S.recovery = true;
   S.sb.auth.onAuthStateChange((ev) => { if (ev === "PASSWORD_RECOVERY") { S.recovery = true; renderNewPassword(); } });
@@ -1531,3 +1533,16 @@ document.addEventListener("input", (e) => {
   const v = el.value.replace(/,/g, ".").replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1");
   if (v !== el.value) { const pos = el.selectionStart; el.value = v; try { el.setSelectionRange(pos, pos); } catch {} }
 }, true);
+
+// Сторож загрузки: если экран дольше 15 секунд показывает «Загрузка…», предлагаем перезапустить
+let loadingSince = 0;
+setInterval(() => {
+  const el = document.getElementById("app");
+  const stuck = el && el.children.length === 1 && /^Загрузка…$/.test(el.textContent.trim());
+  if (!stuck) { loadingSince = 0; return; }
+  if (!loadingSince) { loadingSince = Date.now(); return; }
+  if (Date.now() - loadingSince < 15000) return;
+  loadingSince = 0;
+  el.innerHTML = `<section class="card center"><p style="margin:0 0 12px">Не получается загрузить данные. Похоже, пропала связь.</p><button class="primary wide" id="reloadApp">Повторить</button></section>`;
+  document.getElementById("reloadApp").onclick = () => location.reload();
+}, 2000);
